@@ -11,8 +11,12 @@ PPSA01234  ps5    The Game
 Starting PPSA01234 (The Game). The console switches to it, and may close PS5Term.
 ```
 
-> **Not yet tried on a console.** It builds, and its checks pass on a computer; listing and
-> starting titles on a real PS5 is still to be tested.
+In PS5Term's shell the two are `games --all` and `launch TITLEID`; PS5Term puts the tool in
+place itself.
+
+> **Tried on one console** (CFI-1115A, firmware 13.60): `games --all` listed its 14 titles
+> with their names, and `launch` started a PS5 homebrew title. The console closed PS5Term
+> to do so. Starting a retail game was not tried.
 
 ## What you need
 

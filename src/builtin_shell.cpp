@@ -1562,41 +1562,47 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                     shell[] = "/bin/sh", command_flag[] = "-c", zero[] = "sh";
 // The address the console is reached at, and a password made for this one start.
 #define PS5TERM_ADDRESS                                                                            \
-    "a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1); "
+    "a=$(ip -4 -o addr 2>/dev/null | awk '$2 == \"eth0\" {print $4}' | cut -d/ -f1); "
 #define PS5TERM_PASSWORD "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
+        // FETCH(program, package, words): the package is fetched the first time. apk's own
+        // status is not used: it also counts files whose owner it could not set, which is
+        // every time here.
+#define PS5TERM_FETCH(program, package, words)                                                    \
+    "command -v " program " >/dev/null || { echo 'Fetching " words ", once'; apk add -q " package  \
+    " >/dev/null 2>&1; command -v " program " >/dev/null || { echo 'Could not fetch it: is the "  \
+    "network up?'; exit 1; }; }; "
         static char web_script[] =
-            "set -e; command -v ttyd >/dev/null || { echo 'Fetching the web terminal (ttyd), "
-            "once'; apk add -q ttyd; }; " PS5TERM_ADDRESS PS5TERM_PASSWORD
+            PS5TERM_FETCH("ttyd", "ttyd", "the web terminal (ttyd)") PS5TERM_ADDRESS PS5TERM_PASSWORD
             "echo \"Web terminal: http://$a:${1:-7681}\"; echo \"User: ps5   Password: $p\"; "
             "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
             "exec ttyd -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l 2>/dev/null";
         static char mosh_script[] =
-            "set -e; command -v mosh-server >/dev/null || { echo 'Fetching Mosh, once'; "
-            "apk add -q mosh; }; " PS5TERM_ADDRESS
+            PS5TERM_FETCH("mosh-server", "mosh", "Mosh") PS5TERM_ADDRESS
             "set -- $(mosh-server new -p \"${1:-60001}\" -- sh -l 2>/dev/null | grep 'MOSH "
-            "CONNECT'); [ -n \"$4\" ] || { echo 'mosh: the server did not start'; exit 1; }; "
+            "CONNECT'); [ -n \"$4\" ] || { echo 'mosh: the server did not start (is that port "
+            "in use?)'; exit 1; }; "
             "echo 'On your computer (with mosh installed), within a minute:'; "
             "echo \"  MOSH_KEY=$4 mosh-client $a $3\"";
         static char share_script[] =
-            "set -e; command -v dufs >/dev/null || { echo 'Fetching the file server (dufs), "
-            "once'; apk add -q dufs; }; cd \"${1:-.}\" 2>/dev/null || { echo \"share: $1: no "
-            "such folder\"; exit 1; }; " PS5TERM_ADDRESS PS5TERM_PASSWORD
+            PS5TERM_FETCH("dufs", "dufs", "the file server (dufs)")
+            "case \"${1:-.}\" in /*) d=\"/ps5$1\";; *) d=\"${1:-.}\";; esac; "
+            "cd \"$d\" 2>/dev/null || { echo \"share: $1: no such folder\"; exit 1; }; "
+            PS5TERM_ADDRESS PS5TERM_PASSWORD
             "d=$(pwd); echo \"Sharing ${d#/ps5} (WebDAV): http://$a:8080\"; "
             "echo \"User: ps5   Password: $p\"; echo 'Finder: Go, Connect to Server. Windows: "
             "Map network drive.'; echo 'Not encrypted: for your own network only. Ctrl+C here "
             "stops it.'; exec dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null 2>&1";
         static char tailscale_script[] =
-            "set -e; command -v tailscaled >/dev/null || { echo 'Fetching Tailscale, once "
-            "(about 30 MB)'; apk add -q tailscale; }; s=/run/tailscale/tailscaled.sock; "
-            "mkdir -p /run/tailscale /var/lib/tailscale /var/log; "
-            "if tailscale --socket=$s status 2>&1 | grep -q 'appear to be running'; then "
+            PS5TERM_FETCH("tailscaled", "tailscale", "Tailscale (about 30 MB)")
+            "s=/run/tailscale/tailscaled.sock; mkdir -p /run/tailscale /var/lib/tailscale "
+            "/var/log; if tailscale --socket=$s status 2>&1 | grep -q 'failed to connect\\|not "
+            "running\\|appear to be running'; then echo 'Starting Tailscale'; "
             "tailscaled --tun=userspace-networking --socks5-server=localhost:1055 "
             "--state=/var/lib/tailscale/tailscaled.state --socket=$s "
             ">/var/log/tailscaled.log 2>&1 & sleep 6; fi; "
             "[ $# -gt 0 ] || set -- status; exec tailscale --socket=$s \"$@\"";
-        static char bash_script[] =
-            "command -v bash >/dev/null || { echo 'Fetching Bash, once'; apk add -q bash || "
-            "exit 1; }; exec bash \"$@\"";
+        static char bash_script[] = PS5TERM_FETCH("bash", "bash", "Bash") "exec bash \"$@\"";
+#undef PS5TERM_FETCH
 #undef PS5TERM_ADDRESS
 #undef PS5TERM_PASSWORD
         char *script = cmd == "web"         ? web_script

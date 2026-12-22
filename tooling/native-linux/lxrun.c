@@ -1346,6 +1346,7 @@ static long pty_input(int fd, const uint8_t *bytes, size_t size)
     __sync_lock_release(&t->busy);
     return (long)size;
 }
+static uint32_t console_address(void);
 static long lx_ioctl(int fd, unsigned long request, uint64_t argument)
 {
     request &= 0xffffffffu; /* the number is 32 bits; programs pass it sign-extended */
@@ -1356,6 +1357,23 @@ static long lx_ioctl(int fd, unsigned long request, uint64_t argument)
     }
     if (request == 0x541b) { int waiting = 0; if (ioctl(fd, FIONREAD, &waiting) != 0) return -lx_errno(errno); *(int *)argument = waiting; return 0; }
     if (request == 0x5451 || request == 0x5450) return result(fcntl(fd, F_SETFD, request == 0x5451 ? FD_CLOEXEC : 0));
+    if (request >= 0x8910 && request <= 0x8942 && argument) { /* about a network interface, by name or number (see netlink_request for the two there are) */
+        struct { char name[16]; union { int32_t number; int16_t flags; struct { uint16_t family, port; uint32_t address; } in; uint8_t raw[24]; }; } *ask = (void *)argument;
+        int which = !strcmp(ask->name, "lo") ? 1 : !strcmp(ask->name, "eth0") ? 2 : 0;
+        if (request == 0x8910) { if (ask->number != 1 && ask->number != 2) return -19; strcpy(ask->name, ask->number == 1 ? "lo" : "eth0"); return 0; } /* SIOCGIFNAME */
+        if (!which) return -19;
+        memset(ask->raw, 0, sizeof ask->raw);
+        switch (request) {
+        case 0x8933: ask->number = which; return 0;                                              /* SIOCGIFINDEX */
+        case 0x8913: ask->flags = (int16_t)(which == 1 ? 0x1 | 0x8 | 0x40 : 0x1 | 0x2 | 0x40 | 0x1000); return 0; /* SIOCGIFFLAGS */
+        case 0x8921: ask->number = which == 1 ? 65536 : 1500; return 0;                          /* SIOCGIFMTU */
+        case 0x8915: ask->in.family = 2; ask->in.address = which == 1 ? 0x0100007f : console_address(); return 0; /* SIOCGIFADDR */
+        case 0x891b: ask->in.family = 2; ask->in.address = which == 1 ? 0x000000ff : 0x00ffffff; return 0;        /* SIOCGIFNETMASK */
+        case 0x8927: ask->in.family = which == 1 ? 772 : 1; return 0;                            /* SIOCGIFHWADDR: all zeros */
+        case 0x8942: ask->number = 1000; return 0;                                               /* SIOCGIFTXQLEN */
+        default: return -22;
+        }
+    }
     struct terminal *t = term_of(fd);
     if (!t) return -25;
     if (fd_kind(fd) == FD_PTY) switch (request) { /* the master's own */
@@ -2898,7 +2916,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 90: ONE_PATH(1); if (stat(host, &st) != 0) return -lx_errno(errno);
         if (socket_shaped(&st)) return 0; /* the stand-in for a socket keeps its mode: that is what marks it */
         return result(chmod(host, ((mode_t)b & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
-    case 268: dirfd = (int)a; path = (const char *)b; ONE_PATH(1);
+    case 268: case 452: dirfd = (int)a; path = (const char *)b; ONE_PATH(1); /* fchmodat, fchmodat2 (the same with flags) */
         if (sys6(493, use, (long)host, (long)&st, 0, 0, 0) < 0) return -2;
         if (socket_shaped(&st)) return 0;
         if (use == AT_FDCWD) return result(chmod(host, ((mode_t)c & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
@@ -3347,26 +3365,30 @@ static uint8_t *fetch(const char *host, const char *path, size_t *size, size_t *
     return body;
 }
 static unsigned unpacked_files, unpacked_folders, unpacked_links, unpack_failures;
+static void not_written(const struct tar_entry *entry)
+{
+    if (unpack_failures++ < 5) printf("  not written: %s%s (PS5 error %d)\n", entry->path, entry->type == '2' ? " (a link)" : entry->type == '5' ? " (a folder)" : "", errno);
+}
 static int unpack_entry(const struct tar_entry *entry, void *unused)
 {
     char guest[PATHN], host[PATHN];
     (void)unused;
-    if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { unpack_failures++; return 0; }
+    if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { not_written(entry); return 0; }
     if (!strcmp(host, root)) return 0; /* "./" itself */
-    if (strncmp(host, root, root_len) != 0 || host[root_len] != '/') { unpack_failures++; return 0; } /* through a link of the archive's own, out of the root: not written */
-    if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) unpack_failures++; else unpacked_folders++; }
-    else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) unpack_failures++; else unpacked_links++; }
+    if (strncmp(host, root, root_len) != 0 || host[root_len] != '/') { not_written(entry); return 0; } /* through a link of the archive's own, out of the root: not written */
+    if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) not_written(entry); else unpacked_folders++; }
+    else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) not_written(entry); else unpacked_links++; }
     else if (entry->type == '1') {
         char other[PATHN], other_host[PATHN];
         unlink(host);
-        if (snprintf(other, sizeof other, "/%s", entry->link) >= (int)sizeof other || resolve(other, other_host, 0, NULL) != 0 || copy_file(other_host, host) != 0) unpack_failures++;
+        if (snprintf(other, sizeof other, "/%s", entry->link) >= (int)sizeof other || resolve(other, other_host, 0, NULL) != 0 || copy_file(other_host, host) != 0) not_written(entry);
         else unpacked_files++;
     } else {
         unlink(host);
         int fd = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         size_t done = 0;
         while (fd >= 0 && done < entry->size) { ssize_t put = write(fd, entry->data + done, entry->size - done); if (put <= 0) break; done += (size_t)put; }
-        if (fd < 0 || done != entry->size || fchmod(fd, ((mode_t)entry->mode & 0777) | 0600) != 0) unpack_failures++; else unpacked_files++;
+        if (fd < 0 || done != entry->size || fchmod(fd, ((mode_t)entry->mode & 0777) | 0600) != 0) not_written(entry); else unpacked_files++;
         if (fd >= 0) close(fd);
     }
     return 0;
