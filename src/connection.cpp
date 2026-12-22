@@ -181,8 +181,11 @@ platform::IoResult Connection::transport_write(void *context, const char *bytes,
         }
         if (interrupt)
             size = static_cast<std::size_t>(interrupt - bytes);
-        // Enter is CR from the keyboard; a TTY would hand the program LF (ICRNL).
-        const char *enter = static_cast<const char *>(std::memchr(bytes, '\r', size));
+        // Enter is CR from the keyboard; a TTY would hand the program LF (ICRNL). A program
+        // that keeps the terminal's settings itself gets the key as it is.
+        const char *enter = self.program_keys_
+                                ? nullptr
+                                : static_cast<const char *>(std::memchr(bytes, '\r', size));
         if (enter == bytes)
         {
             auto result = self.program_.write("\n", 1);

@@ -1546,7 +1546,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         words[static_cast<std::size_t>(count++)] = runner;
         if (argc == 2 && std::strcmp(argv[1], "--install") == 0)
         {
-            ::mkdir("/data/ps5term/native", 0755);
+            ::mkdir("/data/ps5term/native", 0777);
+            ::chmod("/data/ps5term/native", 0777); // Written by the runner, which is another user.
             words[static_cast<std::size_t>(count++)] = install_flag;
             words[static_cast<std::size_t>(count++)] = system_name;
             words[static_cast<std::size_t>(count++)] = system_root;

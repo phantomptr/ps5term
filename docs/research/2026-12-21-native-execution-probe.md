@@ -74,3 +74,28 @@ calls.
 - It needs an ELF loader on port 9021, as `run` does. Without one, only the app's own
   interpreter is available.
 - Other firmware, other loaders and the PS5 Pro were not tried.
+
+## Later the same day: what the runner became
+
+The spike grew into `tooling/native-linux/lxrun.c` and the `lx` command; its README lists what
+runs and what does not. The measurements that changed the design, beyond those above:
+
+- Forked processes cannot map new executable memory (neither writable+executable at once,
+  nor by making plain memory executable), but can write to and run inherited executable
+  memory, which is a private copy. One exception was seen: now and then a single forked
+  child was allowed.
+- In forked processes the kernel does not reliably run a signal handler. With a handler set,
+  a trap or a signal ended the process instead in 5% to 50% of first deliveries, varying
+  with what else the console was doing; a new thread, a separate signal stack, writing the
+  stack first, or keeping to one CPU core made no difference. Children that never ran a
+  handler were dependable (150 of 150), and so was taking held-back signals with
+  `sigtimedwait` (150 of 150, 20 signals each).
+- Trapping on every system call (the first design) therefore only works in the first
+  process. Rewriting system calls into jumps needs real instruction boundaries: in Alpine's
+  dynamically linked BusyBox all five occurrences of the `syscall` byte pair are parts of
+  other instructions.
+- The process's threads may only run on some cores (mask 0xea00 here); a child told to keep
+  to another core never runs again and cannot be ended.
+- `/data` is a nullfs mount without symbolic or hard links; the three descriptors a `run`
+  program starts with cannot be closed; `faccessat` and the close-on-exec form of
+  duplicating a descriptor do not exist; `pipe2` by number fails.

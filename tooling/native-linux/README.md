@@ -34,10 +34,18 @@ One console (CFI-1115A) at firmware 13.60, Alpine Linux 3.25.1 for x86-64:
   seconds. `bash`, `python3` (3.14) and `git` start and work in simple use.
 - Shell scripts with pipes, subshells, background jobs, `trap` and exit statuses.
 
-Speed of a BusyBox shell loop on the same console: about 220,000 steps a second, against
-about 5,600 in PS5Term's RISC-V Linux (an interpreter). That measurement is from the first
-version, which trapped on every system call; this one mostly does not, and has not been
-measured again.
+Speed on that console, timed in whole seconds from inside the system:
+
+| | |
+|---|---|
+| BusyBox shell loop, 5,000,000 steps | 21 s: about 238,000 steps a second (PS5Term's RISC-V Linux, an interpreter: about 5,600) |
+| 10,000,000 system calls by the quickest path (`getpid`) | about 1 s |
+| `dd bs=1`, 2,000,000 reads and writes on `/dev/zero` and `/dev/null` | about 1 s |
+| SHA-256 of 1000 MB through a pipe | 10 s |
+| Starting a program (`/bin/true`, 1000 times from a shell) | 24 s: about 24 ms each |
+
+Starting a program is the slow part: each start walks the program's code again to find its
+system calls. Keeping that result per file would remove most of it; it is not done.
 
 Not tried: anything long-running, graphical or multi-threaded; other firmware; other
 consoles; other distributions (see below).
@@ -46,8 +54,10 @@ consoles; other distributions (see below).
 
 - **Threads.** A program that starts a thread is told it cannot. Many programs never do;
   some (parts of Python, Git with several workers, Go programs) do.
-- **Debian, Ubuntu, Fedora.** Not tried yet. Their C library (glibc) asks for more than
-  Alpine's, threads included.
+- **Debian, Ubuntu, Fedora.** Only begun. A Debian 13 root unpacks (`lxrun -i FILE.tar.gz
+  ROOT`) and its `bash`, `dpkg` and `apt-get --version` run, but `apt-get update` does not
+  get through yet. Their C library (glibc) asks for more than Alpine's, threads included.
+  `lx` itself only knows Alpine.
 - **Signals in programs started by other programs** arrive when the program next makes a
   system call, not at once. A program in a tight loop with its own Ctrl+C handler notices
   late; one without a handler ends at once, as usual.

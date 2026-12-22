@@ -126,6 +126,7 @@ static long k(long r) { if (r < 0) { errno = (int)-r; return -1; } return r; }
 #define sync() (void)K(36, 0, 0, 0, 0, 0, 0)
 #define truncate(p, n) (int)K(479, p, n, 0, 0, 0, 0)
 
+static int say_returns;
 static void say(const char *format, ...)
 {
     char line[400];
@@ -133,7 +134,8 @@ static void say(const char *format, ...)
     va_start(list, format);
     int size = vsnprintf(line, sizeof line, format, list);
     va_end(list);
-    if (size > (int)sizeof line - 1) size = (int)sizeof line - 1;
+    if (size > (int)sizeof line - 2) size = (int)sizeof line - 2;
+    if (size > 0 && line[size - 1] == '\n' && say_returns) { line[size - 1] = '\r'; line[size++] = '\n'; } /* the terminal is not adding them */
     if (size > 0) write(2, line, (size_t)size);
 }
 
@@ -855,7 +857,8 @@ static uint8_t fd_kinds[1024];
 static int terminal_fd = -1;
 static int fd_kind(int fd) { return fd >= 0 && fd < 1024 ? fd_kinds[fd] : FD_PLAIN; }
 static int fd_terminal(int fd) { return terminal && fd_kind(fd) == FD_TERMINAL; }
-static void fd_mark(int fd, int kind) { if (fd >= 0 && fd < 1024) fd_kinds[fd] = (uint8_t)kind; }
+static int fd_high = 2; /* the highest descriptor seen, so that exec need not ask about all 1024 */
+static void fd_mark(int fd, int kind) { if (fd >= 0 && fd < 1024) { fd_kinds[fd] = (uint8_t)kind; if (fd > fd_high) fd_high = fd; } }
 /* The PS5 refuses to close the three descriptors a `run` program starts with ("not
  * permitted"), though it lets another be put in their place. A program that closes one
  * expects the number to be free and the next descriptor it opens to get it (a shell does
@@ -881,6 +884,7 @@ static long lx_close(int fd)
 /* A descriptor the PS5 just made: if a lower number is one the program closed, use that. */
 static int settle(int fd)
 {
+    if (fd > fd_high) fd_high = fd;
     for (int v = 0; fd > 0 && v < 8 && v < fd; v++) {
         if (!fd_gone[v]) continue;
         int flags = fcntl(fd, F_GETFD);
@@ -906,7 +910,7 @@ static int device_kind(const char *path)
 static void terminal_tell(void)
 {
     if (!terminal || terminal_fd < 0) return;
-    int keys = !(terminal->lflag & 2), interrupt_key = !(terminal->lflag & 1), newline = (terminal->oflag & 5) == 5;
+    int keys = !(terminal->lflag & 2), interrupt_key = !(terminal->lflag & 1), newline = 0; /* line ends are translated here (terminal_write) */
     char text[40]; int size = 0;
     if (keys != terminal->keys) size += snprintf(text + size, sizeof text - (size_t)size, "\033[?7727%c", keys ? 'h' : 'l');
     if (interrupt_key != terminal->interrupt_key) size += snprintf(text + size, sizeof text - (size_t)size, "\033[?7728%c", interrupt_key ? 'h' : 'l');
@@ -930,15 +934,48 @@ static void terminal_start(void)
     const char *rows = getenv("LINES"), *columns = getenv("COLUMNS");
     t->rows = (uint16_t)(rows && atoi(rows) > 0 ? atoi(rows) : 24);
     t->columns = (uint16_t)(columns && atoi(columns) > 0 ? atoi(columns) : 80);
-    t->newline = 1; /* PS5Term starts a program in that mode */
+    t->newline = 1; /* PS5Term starts a program in that mode; terminal_tell turns it off */
     terminal = t;
     fd_mark(0, FD_TERMINAL); fd_mark(1, FD_TERMINAL); fd_mark(2, FD_TERMINAL);
+    terminal_tell();
+    say_returns = 1;
 }
 static void terminal_end(void)
 {
     if (!terminal || !is_top) return;
     terminal->lflag |= 3; terminal->oflag |= 5;
     terminal_tell();
+    if (terminal_fd >= 0) write(terminal_fd, "\033[20h", 5); /* as PS5Term had it */
+}
+/* What a terminal does to output and input: a line feed also returns to the first column
+ * (ONLCR), and the Enter key's carriage return arrives as a line feed (ICRNL), when the
+ * program has those settings on. */
+static long terminal_write(int fd, const uint8_t *bytes, size_t size)
+{
+    if ((terminal->oflag & 5) != 5) return result(write(fd, bytes, size));
+    uint8_t out[4096];
+    size_t done = 0;
+    while (done < size) {
+        size_t used = 0, taken = 0;
+        while (done + taken < size && used + 2 <= sizeof out) {
+            uint8_t byte = bytes[done + taken++];
+            if (byte == '\n') out[used++] = '\r';
+            out[used++] = byte;
+        }
+        for (size_t put = 0; put < used;) {
+            ssize_t wrote = write(fd, out + put, used - put);
+            if (wrote <= 0) return done ? (long)done : -lx_errno(errno);
+            put += (size_t)wrote;
+        }
+        done += taken;
+    }
+    return (long)size;
+}
+static long terminal_read(int fd, uint8_t *bytes, size_t size)
+{
+    long got = result(read(fd, bytes, size));
+    if (got > 0 && (terminal->iflag & 0x100)) for (long i = 0; i < got; i++) if (bytes[i] == '\r') bytes[i] = '\n';
+    return got;
 }
 static long lx_ioctl(int fd, unsigned long request, uint64_t argument)
 {
@@ -1000,10 +1037,17 @@ static void host_mask(uint64_t lx, uint32_t out[4])
     plain_mask(lx, out);
     if (collected_signals) out[0] |= caught_bsd;
 }
-static void collect(void)
+/* Asking the kernel costs as much as a system call itself, so it is asked at most about once
+ * a millisecond (by the CPU's cycle counter), and whenever the program is about to wait. */
+static uint64_t collected_at;
+static uint64_t cycles(void) { uint32_t low, high; __asm__ volatile("rdtsc" : "=a"(low), "=d"(high)); return (uint64_t)high << 32 | low; }
+static int collect_due(void) { return collected_signals && caught_bsd && cycles() - collected_at > 3000000; }
+static void collect(int now)
 {
     uint32_t set[4] = {caught_bsd, 0, 0, 0};
     struct timespec none = {0, 0};
+    if (!now && !collect_due()) return;
+    collected_at = cycles();
     while (collected_signals && set[0]) {
         long got = sys6(345, (long)set, 0, (long)&none, 0, 0, 0); /* sigtimedwait: take one that is pending */
         if (got <= 0 || got >= 32 || !to_linux[got]) break;
@@ -1100,9 +1144,9 @@ static void undo_deliver(uint64_t *context)
 }
 /* The next signal that is waiting and not held back, with a handler: its number, or 0.
  * Ones without a handler are acted on here. */
-static int next_waiting(void)
+static int next_waiting(int now)
 {
-    collect();
+    collect(now);
     for (;;) {
         uint64_t ready = waiting & ~blocked;
         if (!ready) return 0;
@@ -1230,7 +1274,7 @@ static void lx_sigsuspend(uint64_t mask, uint64_t *context)
     int lx;
     if (collected_signals) {
         for (;;) {
-            if ((lx = next_waiting()) != 0) break;
+            if ((lx = next_waiting(1)) != 0) break;
             plain_mask(blocked, wanted);
             uint32_t arriving[4] = {caught_bsd & ~wanted[0], 0, 0, 0};
             if (arriving[0]) { /* wait for one of those the program wants now */
@@ -1242,7 +1286,7 @@ static void lx_sigsuspend(uint64_t mask, uint64_t *context)
         host_mask(blocked, wanted);
         for (;;) {
             sys3(340, 3, all, 0);
-            if ((lx = next_waiting()) != 0) break;
+            if ((lx = next_waiting(1)) != 0) break;
             sys3(341, wanted, 0, 0); /* sigsuspend: lets the wanted ones in, and waits */
         }
     }
@@ -1325,7 +1369,7 @@ uint8_t exec_stack[256 * 1024] __attribute__((aligned(64), used));
 __attribute__((noreturn, used)) void exec_finish(void)
 {
     /* descriptors marked close-on-exec */
-    for (int fd = 3; fd < 1024; fd++) {
+    for (int fd = 3; fd < 1024 && fd <= fd_high + 64; fd++) {
         if (fd == terminal_fd || fd == dead_fd || fd == plan.fd || fd == plan.loader_fd) continue;
         int flags = fcntl(fd, F_GETFD);
         if (flags >= 0 && (flags & FD_CLOEXEC)) { close(fd); fd_mark(fd, FD_PLAIN); folder_forget(fd); fd_path_set(fd, NULL); }
@@ -1690,6 +1734,8 @@ static long two_paths(long number, int fd1, const char *one, int fd2, const char
 }
 #define ONE_PATH(follow) do { long r_ = at_path(dirfd, path, host, (follow), &use); if (r_) return r_; } while (0)
 
+static uint32_t ids[6], groups[32]; /* real, effective and saved user; the same for the group; other groups */
+static int ngroups;
 static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
     struct stat st;
@@ -1701,8 +1747,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         case FD_NULL: return 0;
         case FD_ZERO: memset((void *)b, 0, c); return (long)c;
         case FD_RANDOM: for (uint64_t i = 0; i < c; i++) ((uint8_t *)b)[i] = (uint8_t)arc4random(); return (long)c;
+        case FD_TERMINAL: if (terminal) return terminal_read((int)a, (uint8_t *)b, c); /* fall through */
         default: return result(read((int)a, (void *)b, c)); }
     case 1: if (fd_kind((int)a) >= FD_NULL) return (long)c;
+        if (fd_terminal((int)a)) return terminal_write((int)a, (const uint8_t *)b, c);
         return result(write((int)a, (void *)b, c));
     case 2: return lx_open(-100, (const char *)a, (int)b, (int)c);
     case 257: return lx_open((int)a, (const char *)b, (int)c, (int)d);
@@ -1745,6 +1793,9 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 18: return result(pwrite((int)a, (const void *)b, c, (off_t)d));
     case 19: return result(readv((int)a, (const struct iovec *)b, (int)c));
     case 20: if (fd_kind((int)a) >= FD_NULL) { long total = 0; for (int i = 0; i < (int)c; i++) total += (long)((const struct iovec *)b)[i].iov_len; return total; }
+        if (fd_terminal((int)a)) { long total = 0;
+            for (int i = 0; i < (int)c; i++) { const struct iovec *v = &((const struct iovec *)b)[i]; long put = terminal_write((int)a, v->iov_base, v->iov_len); if (put < 0) return total ? total : put; total += put; }
+            return total; }
         return result(writev((int)a, (const struct iovec *)b, (int)c));
     case 295: return result(preadv((int)a, (const struct iovec *)b, (int)c, (off_t)d));
     case 296: return result(pwritev((int)a, (const struct iovec *)b, (int)c, (off_t)d));
@@ -1864,10 +1915,24 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 99: { uint64_t *info = (uint64_t *)a; memset(info, 0, 112); struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
         info[0] = (uint64_t)ts.tv_sec; info[4] = 8ull << 30; info[5] = 4ull << 30; ((uint16_t *)info)[40] = 1; ((uint32_t *)info)[26] = 1; return 0; }
     case 100: { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); if (a) memset((void *)a, 0, 32); return ts.tv_sec * 100 + ts.tv_nsec / 10000000; }
-    case 102: case 104: case 107: case 108: return 0; /* uid, gid, euid, egid: root, as the program believes */
-    case 105: case 106: case 113: case 114: case 116: case 117: case 119: case 122: case 123: return 0; /* set*id, setgroups */
-    case 115: return 0; /* getgroups: none */
-    case 118: case 120: *(uint32_t *)a = *(uint32_t *)b = *(uint32_t *)c = 0; return 0;
+    /* Who the program is: root at first, then whoever it makes itself (a package manager's
+     * download helper drops to its own user and checks that it did). Kept here only: on the
+     * PS5 every process stays the one user it was started as. */
+    case 102: return ids[0]; case 107: return ids[1]; case 104: return ids[3]; case 108: return ids[4];
+    case 105: ids[0] = ids[1] = ids[2] = (uint32_t)a; return 0;
+    case 106: ids[3] = ids[4] = ids[5] = (uint32_t)a; return 0;
+    case 113: case 114: { uint32_t *who = ids + (n == 113 ? 0 : 3);
+        if ((int)a != -1) who[0] = (uint32_t)a; if ((int)b != -1) who[1] = who[2] = (uint32_t)b; return 0; }
+    case 117: case 119: { uint32_t *who = ids + (n == 117 ? 0 : 3);
+        if ((int)a != -1) who[0] = (uint32_t)a; if ((int)b != -1) who[1] = (uint32_t)b; if ((int)c != -1) who[2] = (uint32_t)c; return 0; }
+    case 118: case 120: { uint32_t *who = ids + (n == 118 ? 0 : 3);
+        *(uint32_t *)a = who[0]; *(uint32_t *)b = who[1]; *(uint32_t *)c = who[2]; return 0; }
+    case 122: case 123: { uint32_t *who = ids + (n == 122 ? 1 : 4), before = *who; (void)who; return before; } /* setfsuid, setfsgid */
+    case 115: if (a && a < (uint64_t)ngroups) return -22;
+        if (a) memcpy((void *)b, groups, sizeof *groups * (size_t)ngroups);
+        return ngroups;
+    case 116: if (a > 32) return -22;
+        ngroups = (int)a; memcpy(groups, (void *)b, sizeof *groups * a); return 0;
     case 109: return result(setpgid((pid_t)a, (pid_t)b));
     case 111: return getpgrp();
     case 112: return result(setsid());
@@ -1932,7 +1997,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
  * the context is what the program is to continue with. */
 static void step(uint64_t *context, uint64_t again)
 {
-    int lx = next_waiting();
+    int lx = next_waiting(0);
     if (lx) { /* a signal first; the system call is made again when its handler is done */
         context[R_RIP] = again;
         deliver(lx, context, fpu_state, blocked);
@@ -1954,7 +2019,7 @@ static void step(uint64_t *context, uint64_t again)
     }
     if (trace > 1) say(" = %ld]\n", answer);
     context[R_RAX] = (uint64_t)answer;
-    if ((lx = next_waiting()) != 0) {
+    if ((lx = next_waiting(number == 61 || number == 7 || number == 23 || number == 35 || number == 230)) != 0) { /* at once after a wait */
         if (answer == -4 && (actions[lx].flags & 0x10000000)) { context[R_RAX] = (uint64_t)number; context[R_RIP] = again; } /* SA_RESTART */
         deliver(lx, context, fpu_state, blocked);
     }
@@ -1991,6 +2056,34 @@ uint64_t thunk_id __attribute__((used));
 uint8_t thunk_stack[256 * 1024] __attribute__((aligned(64), used));
 __attribute__((used)) void thunk_c(void)
 {
+    /* The commonest calls on plain descriptors, answered without leaving the program's thread
+     * pointer (nothing here may touch the C library): two kernel entries fewer each. */
+    if (!trace && !(waiting & ~blocked) && !collect_due()) {
+        uint64_t *context = thunk_context, a = context[R_RDI], b = context[R_RSI], c = context[R_RDX], d = context[R_R10];
+        long r = 0;
+        int fast = 1;
+        switch ((long)context[R_RAX]) {
+        case 0: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(3, (long)a, (long)b, (long)c, 0, 0, 0);
+            else if (a < 1024 && fd_kinds[a] == FD_NULL) r = 0;
+            else if (a < 1024 && fd_kinds[a] == FD_ZERO) { memset((void *)b, 0, c); r = (long)c; }
+            else fast = 0;
+            break;
+        case 1: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(4, (long)a, (long)b, (long)c, 0, 0, 0);
+            else if (a < 1024 && fd_kinds[a] >= FD_NULL) r = (long)c;
+            else fast = 0;
+            break;
+        case 17: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(475, (long)a, (long)b, (long)c, (long)d, 0, 0); else fast = 0; break;
+        case 18: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(476, (long)a, (long)b, (long)c, (long)d, 0, 0); else fast = 0; break;
+        case 39: r = my_pid; break;
+        case 228: r = sys6(232, a == 0 || a == 5 ? 0 : 4, (long)b, 0, 0, 0, 0); break; /* clock_gettime: real time, or time since start */
+        default: fast = 0;
+        }
+        if (fast) {
+            context[R_RAX] = (uint64_t)(r < 0 ? -lx_errno((int)-r) : r);
+            context[R_RIP] = site_tail[thunk_id];
+            return;
+        }
+    }
     set_fs(host_fs);
     on_own_stack = 1;
     thunk_context[R_RIP] = site_tail[thunk_id];
@@ -2259,49 +2352,8 @@ static int install_root(const char *what, const char *folder)
     return unpack_failures ? 1 : 0;
 }
 
-/* For -d: handlers that end the process with a status that says they ran. */
+/* For -d: a handler that ends the process with a status that says it ran. */
 static void diag_exit(int sig, void *info, uint64_t *context) { (void)sig; (void)info; (void)context; _exit(42); }
-static volatile int diag_mode;
-static void diag_fork_inside(int sig, void *info, uint64_t *context)
-{
-    (void)sig; (void)info;
-    if (diag_mode == 1) { /* first trap: fork here, as the runner does for the program's fork */
-        diag_mode = 2;
-        pid_t pid = fork();
-        if (pid == 0) { context[R_RIP] += 2; return; } /* the child goes back and traps again */
-        int status = 0; sys6(7, pid, (long)&status, 0, 0, 0, 0);
-        _exit((status & 0x7f) ? 100 + (status & 0x7f) : status >> 8);
-    }
-    _exit(42);
-}
-static int diag_pipe;
-static void diag_report(int sig, uint8_t *info, uint64_t *context)
-{
-    uint64_t mark[4] = {(uint64_t)sig, context[R_RIP], *(uint64_t *)(info + 24), context[R_RSP]};
-    write(diag_pipe, mark, sizeof mark);
-    _exit(42);
-}
-static volatile int diag_counted;
-static void diag_count(int sig, void *info, uint64_t *context) { (void)info; diag_counted++; if (sig == SIGILL) context[R_RIP] += 2; }
-static volatile int diag_kind;
-static void *diag_trap(void *unused)
-{
-    (void)unused;
-    if (diag_kind == 0) __asm__ volatile("ud2");
-    if (diag_kind == 1) *(volatile int *)8 = 1;
-    if (diag_kind == 2) { long self = 0; sys3(432, &self, 0, 0); sys3(433, self, SIGUSR1, 0); } /* thr_self, thr_kill */
-    _exit(1);
-    return NULL;
-}
-static void *diag_nothing(void *unused) { return unused; }
-static void *diag_nested(void *unused)
-{
-    pthread_t thread;
-    (void)unused;
-    if (pthread_create(&thread, NULL, diag_trap, NULL) != 0) _exit(9);
-    pthread_join(thread, NULL);
-    return NULL;
-}
 /* -d FOLDER: what this console lets a loader-started program do, tried in FOLDER. */
 static int diagnose(const char *folder)
 {
@@ -2361,29 +2413,33 @@ static int diagnose(const char *folder)
     uint64_t cores[2] = {0, 0};
     sys6(487, 3, 1, -1, 16, (long)cores, 0); /* cpuset_getaffinity(which, thread, this one) */
     printf("this thread may run on cores: mask %llx\n", (unsigned long long)cores[0]);
-    /* children that never run a handler: 2000 system calls and writes to memory each; and children that
-     * hold a signal back and collect it themselves (sigtimedwait), 20 times each. 150 children per kind. */
+    /* forked children: does a trap reach its handler; are they dependable with no handler involved; can
+     * they collect a held-back signal themselves (sigtimedwait). 40 children each. */
     {
         long me = getpid();
         for (int kind = 0; kind < 3; kind++) {
-            int fine = 0, died = 0, stuck = 0, odd = 0; char codes[160]; int at = 0;
-            codes[0] = 0;
-            for (int i = 0; i < 150; i++) {
+            int fine = 0, died = 0, stuck = 0, odd = 0;
+            for (int i = 0; i < 40; i++) {
                 long child = fork();
                 if (sys3(20, 0, 0, 0) != me) {
                     int ok = 1;
                     if (kind == 0) {
+                        struct raw_sigaction action; memset(&action, 0, sizeof action);
+                        action.handler = (void *)diag_exit; action.flags = 0x40 | 0x10;
+                        sys3(416, SIGILL, &action, 0);
+                        __asm__ volatile("ud2");
+                        sys3(1, 1, 0, 0);
+                    } else if (kind == 1) {
                         volatile char *block = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
                         for (int k = 0; k < 2000; k++) { block[(k * 509) & 0xfffff] = (char)k; if (sys3(20, 0, 0, 0) == me) ok = 0; }
                     } else {
-                        uint32_t hold[4] = {1u << (SIGUSR1 - 1) | 1u << (SIGCHLD - 1), 0, 0, 0};
-                        sys3(340, 1, hold, 0); /* hold them back */
+                        uint32_t hold[4] = {1u << (SIGUSR1 - 1), 0, 0, 0};
+                        sys3(340, 1, hold, 0); /* hold it back */
                         for (int k = 0; k < 20 && ok; k++) {
-                            struct timespec none = {0, 0}, second = {1, 0};
-                            if (kind == 1) { long self = 0; sys3(432, &self, 0, 0); sys3(433, self, SIGUSR1, 0); }
-                            else { long grandchild = fork(); if (sys3(20, 0, 0, 0) != me && grandchild == 0) sys3(1, 0, 0, 0); int st; sys6(7, grandchild, (long)&st, 0, 0, 0, 0); }
-                            long got = sys6(345, (long)hold, 0, (long)(kind == 1 ? &none : &second), 0, 0, 0); /* sigtimedwait */
-                            if (got != (kind == 1 ? SIGUSR1 : SIGCHLD)) ok = 0;
+                            struct timespec none = {0, 0};
+                            long self = 0;
+                            sys3(432, &self, 0, 0); sys3(433, self, SIGUSR1, 0); /* thr_self, thr_kill */
+                            if (sys6(345, (long)hold, 0, (long)&none, 0, 0, 0) != SIGUSR1) ok = 0;
                         }
                     }
                     sys3(1, ok ? 42 : 43, 0, 0);
@@ -2391,14 +2447,13 @@ static int diagnose(const char *folder)
                 int status = 0; long done = 0;
                 for (int waited = 0; waited < 80 && done <= 0; waited++) { struct timespec nap = {0, 25000000}; done = sys6(7, child, (long)&status, WNOHANG, 0, 0, 0); if (done <= 0) nanosleep(&nap, NULL); }
                 if (done <= 0) { stuck++; sys3(37, child, SIGKILL, 0); sys6(7, child, (long)&status, WNOHANG, 0, 0, 0); continue; }
-                if ((status & 0x7f) == 0 && status >> 8 == 42) fine++; else { if (status & 0x7f) died++; else odd++; if (at < 140) at += snprintf(codes + at, sizeof codes - (size_t)at, " %x", status); }
+                if ((status & 0x7f) == 0 && status >> 8 == 42) fine++; else if (status & 0x7f) died++; else odd++;
             }
-            printf("150 children, %s: fine %d, killed %d, stuck %d, other %d;%s\n",
-                   kind == 0 ? "no signals at all" : kind == 1 ? "collecting their own signal 20 times" : "20 grandchildren each, collecting the child-ended signal", fine, died, stuck, odd, codes);
+            printf("40 forked children, %s: as expected %d, killed %d, stuck %d, other %d\n",
+                   kind == 0 ? "a trap with a handler set" : kind == 1 ? "no signals at all" : "collecting their own signal 20 times", fine, died, stuck, odd);
             fflush(stdout);
         }
     }
-    return 0;
     /* what forked children may do, six at a time; the parent holds nothing executable of its own */
     static const char *const what[] = {"map writable+executable", "write, then make executable", "run code inherited read+execute",
                                        "write to inherited writable+executable memory", "write to inherited plain memory next to code"};
@@ -2457,6 +2512,17 @@ int main(int argc, char **argv)
         if (!strcmp(argv[arg], "-t")) trace = 2; /* list every system call */
         else if (!strcmp(argv[arg], "-s")) collected_signals = 1; /* the first process, too, collects its signals itself */
         else if (!strcmp(argv[arg], "-i") && arg + 2 < argc) return install_root(argv[arg + 1], argv[arg + 2]);
+        else if (!strcmp(argv[arg], "-k") && arg + 1 < argc) { /* end processes of ours that are stuck on a core they may not use */
+            uint64_t cores[2] = {0, 0};
+            sys6(487, 3, 1, -1, 16, (long)cores, 0);
+            for (int i = arg + 1; i < argc; i++) {
+                int pid = atoi(argv[i]);
+                if (pid <= 1) continue;
+                long moved = sys6(488, 3, 2, pid, 16, (long)cores, 0), ended = sys3(37, pid, SIGKILL, 0);
+                printf("%d: back to its cores %s, ended %s\n", pid, moved == 0 ? "yes" : "no", ended == 0 ? "yes" : "no");
+            }
+            return 0;
+        }
         else if (!strcmp(argv[arg], "-d") && arg + 1 < argc) return diagnose(argv[arg + 1]);
         else if (!strcmp(argv[arg], "-D") && arg + 1 < argc) { /* the same, written to FOLDER/lxrun-diagnosis.txt */
             char name[PATHN];
@@ -2536,8 +2602,20 @@ int main(int argc, char **argv)
     host_action(SIGSYS, (void *)on_fault); host_action(SIGTRAP, (void *)on_fault);
     for (int lx = 1; lx < 32; lx++) if (to_bsd[lx] && forwarded(to_bsd[lx])) sync_action(lx);
     if (trace) say("[lxrun: handlers set]\n");
-    long r = lx_exec(program[0], program, environment);
-    fprintf(stderr, "lxrun: %s: %s\n", program[0], r == -2 ? "not found" : r == -8 ? "not an x86-64 Linux program" : r == -13 ? "not a file" : "cannot be started");
+    long r = -2;
+    if (strchr(program[0], '/')) r = lx_exec(program[0], program, environment);
+    else { /* a bare name: looked for along PATH, as a shell would */
+        const char *path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        for (int i = 0; environment[i]; i++) if (!strncmp(environment[i], "PATH=", 5)) path = environment[i] + 5;
+        while (*path && r == -2) {
+            char candidate[PATHN];
+            size_t length = strcspn(path, ":");
+            if (length && snprintf(candidate, sizeof candidate, "%.*s/%s", (int)length, path, program[0]) < (int)sizeof candidate) r = lx_exec(candidate, program, environment);
+            path += length; if (*path == ':') path++;
+        }
+    }
+    say("lxrun: %s: %s\n", program[0], r == -2 ? "not found" : r == -8 ? "not an x86-64 Linux program" : r == -13 ? "not a file" : "cannot be started");
     terminal_end();
-    return r == -2 ? 127 : 126;
+    fflush(NULL);
+    _exit(r == -2 ? 127 : 126); /* not by returning: the library's way out does not survive the code memory reserved above */
 }

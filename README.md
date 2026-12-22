@@ -44,6 +44,11 @@
 - **PS5 programs in a tab**: `run /data/homebrew/bin/tool` starts a PS5 ELF program (ncurses
   menus included) in the built-in shell's tab, through your ELF loader on port 9021. See
   [docs/PS5_PROGRAMS.md](docs/PS5_PROGRAMS.md).
+- **Linux programs on the PS5's own CPU (experimental)**: `lx --install` fetches Alpine Linux
+  for x86-64, `lx` opens its shell and `lx apk add python3` runs one command. No emulator is
+  involved, so it is much faster than the built-in Linux below; it needs the same ELF loader
+  as `run`, and is far less complete (no threads yet). See
+  [tooling/native-linux/README.md](tooling/native-linux/README.md).
 - **Linux environments**: Settings → Linux environments installs and opens Alpine 3.23
   (`apk`) or Ubuntu 24.04 LTS (`apt`), each in its own tab, with its packages kept on the
   Linux disk. Make one the default for new Linux tabs, or remove it.

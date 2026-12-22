@@ -23,6 +23,7 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Grow persistent storage to 1, 2 or 4 GiB | Linux environments: focus Grow to, Enter (Linux stopped) | Grow to button | Focus Grow to, Cross (Linux stopped) |
 | Delete the Linux disk or its backup (frees PS5 space; do it before uninstalling) | Linux environments: focus Delete, Enter twice | Delete button, twice | Focus Delete, Cross twice |
 | Run a PS5 program in the tab ([PS5_PROGRAMS.md](PS5_PROGRAMS.md)) | `run PATH [ARGS]` in the built-in shell; Ctrl+C interrupts | Interrupt button | L2+Circle interrupts |
+| Linux programs on the PS5's own CPU, experimental ([README](../tooling/native-linux/README.md)) | `lx --install`, then `lx` or `lx COMMAND` in the built-in shell | As for `run` | As for `run` |
 | Text size | Settings: focus Text, Enter | Text size button | Focus Text, Cross |
 | Language (Auto follows the PS5) | Settings: focus Language, Enter | Language button | Focus Language, Cross |
 | Reconnect | F5 in the built-in shell, or once Linux has stopped | Reconnect button; click twice to restart a running Linux | Cross when offline |
