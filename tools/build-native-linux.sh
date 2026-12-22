@@ -16,4 +16,8 @@ export PS5_PAYLOAD_SDK="$sdk"
     -o "$out/hello" "$root/tooling/native-linux/hello.S"
 "${HOST_CC:-clang-18}" --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,--build-id=none \
     -o "$out/vectors" "$root/tooling/native-linux/vectors.S"
+# The app hands this out to /data for its `lx` command; like the run launcher, it is built
+# from source and never committed.
+mkdir -p "$root/assets/backend"
+cp "$out/lxrun.elf" "$root/assets/backend/lxrun.elf"
 sha256sum "$out/lxrun.elf" "$out/hello" "$out/vectors"

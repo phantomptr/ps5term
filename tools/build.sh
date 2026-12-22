@@ -426,6 +426,8 @@ for asset in icon0.png pic0.dds pic1.dds snd0.at9; do
 done
 # `run` sends this payload to the ELF loader; it is built from source, never committed.
 bash "$root/tools/build-run-payload.sh"
+# `lx` hands this runner to the same loader: Linux programs on the PS5's own CPU.
+bash "$root/tools/build-native-linux.sh"
 mkdir -p "$app/assets"
 cp "$build/generated/build-info.json" "$app/assets/build-info.json"
 python3 "$root/tools/app_distribution.py" --root "$root" --app "$app"

@@ -1,66 +1,103 @@
 # lxrun: Linux programs on the PS5's own CPU (experimental)
 
-`lxrun` runs a **static x86-64 Linux program** directly on the PS5's processor, with no
-emulator. It is a PS5 program itself, started with PS5Term's `run` command:
+`lxrun` runs **x86-64 Linux programs directly on the PS5's processor**, with no emulator. It is
+a PS5 program itself, started the way PS5Term's `run` command starts any PS5 program. With a
+folder that holds a Linux system, that system's shell, package manager and programs run from
+it at native speed.
+
+In PS5Term's own shell (the `1 console` tab) the `lx` command does the wiring:
 
 ```text
-/data$ run /data/linux/lxrun.elf /data/linux/busybox sh -c 'echo $((6*7))'
-42
+/data$ lx --install          fetch Alpine Linux 3.25 (x86-64, about 4 MB) and unpack it
+/data$ lx                    its shell
+/data$ lx apk add python3    one command
 ```
 
-It needs what `run` needs: an ELF loader on port 9021. It is not part of the app package
-yet; build it with `bash tools/build-native-linux.sh` (Linux build container) and copy
-`build/native-linux/lxrun.elf` and a static Linux program to the console.
+or directly:
+
+```text
+/data$ run /data/ps5term/bin/lxrun.elf -i alpine /data/ps5term/native/alpine
+/data$ run /data/ps5term/bin/lxrun.elf -r /data/ps5term/native/alpine /bin/sh -l
+/data$ run /data/ps5term/bin/lxrun.elf /data/somewhere/a-static-linux-program
+```
+
+It needs what `run` needs: an ELF loader on port 9021.
+
+## What was tried on a console
+
+One console (CFI-1115A) at firmware 13.60, Alpine Linux 3.25.1 for x86-64:
+
+- `lx --install`: fetched over HTTP, the SHA-256 checked against the one kept in `lxrun`,
+  unpacked (84 files, 97 folders, 340 links).
+- Alpine's own dynamically linked programs: `sh`, `ls`, `cat`, `wget`, `tar`.
+- `apk update` (HTTPS) and `apk add bash curl python3 git`: 27 packages, 73 MiB, about 23
+  seconds. `bash`, `python3` (3.14) and `git` start and work in simple use.
+- Shell scripts with pipes, subshells, background jobs, `trap` and exit statuses.
+
+Speed of a BusyBox shell loop on the same console: about 220,000 steps a second, against
+about 5,600 in PS5Term's RISC-V Linux (an interpreter). That measurement is from the first
+version, which trapped on every system call; this one mostly does not, and has not been
+measured again.
+
+Not tried: anything long-running, graphical or multi-threaded; other firmware; other
+consoles; other distributions (see below).
+
+## What does not work
+
+- **Threads.** A program that starts a thread is told it cannot. Many programs never do;
+  some (parts of Python, Git with several workers, Go programs) do.
+- **Debian, Ubuntu, Fedora.** Not tried yet. Their C library (glibc) asks for more than
+  Alpine's, threads included.
+- **Signals in programs started by other programs** arrive when the program next makes a
+  system call, not at once. A program in a tight loop with its own Ctrl+C handler notices
+  late; one without a handler ends at once, as usual.
+- **Links.** The PS5's `/data` has neither symbolic nor hard links. Under a root folder a
+  symbolic link is kept as a small file and shown to programs as a link; a hard link becomes
+  a copy. Looked at from outside (PS5Term's own shell, FTP), a link is a small file holding
+  its target.
+- **Owners and permissions.** Programs believe they are root; files really belong to the
+  PS5 user the program runs as, and owner changes are accepted but not kept.
+- **`/proc` and `/sys`** are empty, so `ps`, `top` and anything reading them show nothing.
+- **Memory mapped from a file is a copy**: changes are not written back to the file.
+- A program whose code is not laid out in the usual sections, or that makes code at run time
+  in a process started by another, may not run.
 
 ## How it works
 
 The program's code runs natively. Its system calls are Linux's, which the PS5's kernel would
-misread, so when the program is loaded every `syscall` instruction is replaced with an
-illegal instruction. The trap handler reads the request from the saved registers, answers it
-with the PS5's own calls, and jumps back into the program itself (it does not return through
-the kernel, which would put back the thread pointer the program just set).
+misread, so they must not reach it. `lxrun` walks the code one instruction at a time
+(`x86len.h`; looking for the two bytes of `syscall` alone would hit other instructions) and
+turns each system call into a jump to a small stub, moving one or two neighbouring
+instructions into the stub to make room. The stub saves the registers and enters `lxrun`,
+which answers the call with the PS5's own calls and returns. Where nothing can be moved (the
+next instruction is jumped to from elsewhere, say), the call becomes an illegal instruction
+and a trap handler takes it instead.
 
-Three things about the PS5 shape the code, all measured on firmware 13.60:
+Things about the PS5 that shape the code, all measured on firmware 13.60 (`lxrun -d FOLDER`
+prints the first group for the console it runs on):
 
-- A loader-started process can map memory that is writable and executable, and can make raw
-  system calls from it.
-- The thread pointer must be read and set through the kernel (`sysarch`). The user-mode
-  instructions for it work on some CPU cores and trap on others.
+- The first process may map memory that is writable and executable. A process it forks may
+  not, but can use what it inherited. So all code memory is reserved once at the start, and
+  every program in every descendant is loaded into its own copy of that reservation.
+- In a forked process the kernel does not reliably run a signal handler: a first delivery
+  ends the process instead roughly once in ten, more under load, while everything without
+  a handler is dependable. Hence the jumps instead of traps, and forked processes collecting
+  their own signals (`sigtimedwait`) at each system call.
+- The context a trap handler is given keeps the interrupted code's vector registers, thread
+  pointer and signal mask; the handler itself starts with fresh vector registers.
+- The thread pointer must be read and set through the kernel (`sysarch`): the instructions
+  for it work on some CPU cores and trap on others.
 - Memory comes in 16 KiB pages; Linux programs assume 4 KiB. Requests that do not line up
   are answered inside memory that is already mapped.
+- A `run` program's three standard descriptors cannot be closed, only replaced.
+- Several library functions the SDK declares are not there on the console, and one missing
+  function stops a program from loading without a word. `lxrun` makes all but the plainest
+  PS5 calls by number.
 
-## What runs today
+## Building
 
-Tested with Alpine's `busybox-static` 1.37.0 (x86-64, musl): `echo`, `uname -a`, `ls -la`,
-`sha256sum` (the digest matches one computed elsewhere), `dd` of 500 MB, and `sh -c` with
-arithmetic and loops.
-
-Speed, same console, same BusyBox shell loop (`i=$((i+1))` in a `while`):
-
-| | Steps | Time | Steps a second |
-|---|---|---|---|
-| PS5Term's RISC-V Linux (interpreter) | 200,000 | 36 s | about 5,600 |
-| `lxrun` (native) | 2,000,000 | 9 s | about 220,000 |
-
-About 40 times faster (times are to the second). Writing 500 MB took 4.0 s and hashing it
-with SHA-256 about 7 s.
-
-## What does not work yet
-
-- **One process, one thread.** No `fork`, `exec`, `clone`, pipes or signals for the program,
-  so a shell can run its built-in commands but not start other programs.
-- **Static programs only.** No dynamic loader, so no ordinary distribution binaries yet.
-- **A small set of system calls** (files, directories, memory, time, a few identity calls).
-  Anything else answers "not implemented"; `-t` lists every call as it is made.
-- **No terminal.** Programs see a pipe, as with every `run` program.
-- **Loading is by pattern.** The byte pair of a `syscall` instruction can also occur inside
-  another instruction or in data placed in a code segment; such a place would be damaged.
-  It has not happened with BusyBox. A real fix decodes instructions or rewrites call sites.
-- Tried on one console (CFI-1115A) at firmware 13.60 only.
-
-## Where it could go
-
-A dynamic loader and `fork`/`exec` (the PS5 process can `fork`) would let an unmodified
-x86-64 distribution userland (Debian, Fedora, Alpine) run natively from a folder, the way
-PS5Term's RISC-V environments do today. Replacing traps with direct calls would make system
-calls cheaper.
+`bash tools/build-native-linux.sh` in the Linux build container builds
+`build/native-linux/lxrun.elf` with the pinned PS5 payload SDK and copies it to
+`assets/backend/lxrun.elf`, from where the app's build packages it. `x86len.h` (instruction
+lengths) and `unpack.h` (SHA-256, gzip, tar) are plain C and can be compiled and tested on
+any machine.

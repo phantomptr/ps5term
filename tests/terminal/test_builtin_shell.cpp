@@ -100,6 +100,9 @@ int main()
         assert(text.find("FAKE99260  PS5Term\n") != std::string::npos);
         assert(text.find("not-a-title") == std::string::npos && a.exit_status() == 0);
         assert(run(a, "games | wc -l").find("3") != std::string::npos);
+        // lx: Linux programs on the PS5's CPU. A host build has no runner to hand out.
+        assert(run(a, "lx").find("no Linux runner") != std::string::npos && a.exit_status() == 1);
+        assert(run(a, "help").find("lx --install") != std::string::npos);
         // linux-port: the owner's list of ports opened into Linux.
         fs::create_directories(directory / "ps5/data/ps5term");
         assert(run(a, "linux-port").find("No ports are open") != std::string::npos);

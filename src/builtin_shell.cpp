@@ -1312,6 +1312,70 @@ void BuiltinShell::hash_step() noexcept
     finish();
 }
 // ---- Command dispatch ----
+namespace
+{
+// The runner for Linux programs (`lx`) is copied from the app to where a loader-started
+// program can be read from, whenever the app's copy differs. False if this build has none.
+bool install_native_runner(const char *target) noexcept
+{
+#if defined(__PROSPERO__)
+    const int source = ::open("/app0/assets/backend/lxrun.elf", O_RDONLY | O_CLOEXEC);
+#else
+    const int source = -1; // Host builds have no PS5 program to hand out.
+#endif
+    struct stat from
+    {
+    }, to{};
+    if (source < 0 || ::fstat(source, &from) != 0 || from.st_size <= 0)
+    {
+        if (source >= 0)
+            ::close(source);
+        return false;
+    }
+    // The app's package is replaced as a whole, so its copy changing shows in size or time.
+    if (::stat(target, &to) == 0 && to.st_size == from.st_size && to.st_mtime >= from.st_mtime)
+    {
+        ::close(source);
+        return true;
+    }
+    char folder[256], partial[280];
+    std::snprintf(folder, sizeof folder, "%s", target);
+    if (char *slash = std::strrchr(folder, '/'))
+        *slash = '\0';
+    ::mkdir(folder, 0755);
+    ::chmod(folder, 0755);
+    std::snprintf(partial, sizeof partial, "%s.partial", target);
+    const int out = ::open(partial, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0755);
+    bool ok = out >= 0 && ::fchmod(out, 0755) == 0;
+    static char block[65536];
+    while (ok)
+    {
+        const auto got = ::read(source, block, sizeof block);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+        {
+            ok = got == 0;
+            break;
+        }
+        for (ssize_t done = 0; ok && done < got;)
+        {
+            const auto put = ::write(out, block + done, static_cast<std::size_t>(got - done));
+            if (put < 0 && errno == EINTR)
+                continue;
+            ok = put > 0;
+            done += put > 0 ? put : 0;
+        }
+    }
+    ::close(source);
+    if (out >= 0)
+        ::close(out);
+    ok = ok && ::rename(partial, target) == 0;
+    if (!ok)
+        ::unlink(partial);
+    return ok;
+}
+} // namespace
 void BuiltinShell::execute_command(int argc, char **argv) noexcept
 {
     if (argc == 0)
@@ -1364,6 +1428,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "  keys:   Tab completes a command or file name; Ctrl+R searches earlier lines\n"
             "  programs: run PATH [ARGS] runs a PS5 ELF program in this tab (needs an ELF\n"
             "          loader on port 9021; Ctrl+C interrupts; no TTY, so the size is fixed)\n"
+            "  native Linux: lx --install fetches Alpine Linux (x86-64); lx opens its shell,\n"
+            "          lx COMMAND runs one command. It runs on the PS5's own CPU (experimental;\n"
+            "          needs the ELF loader too). The PS5's files are under /ps5 there.\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
             "Redirect: > file, >> file, < file, 2> file, 2>&1\n"
             "Wildcards: final filename * and ?; quote literal patterns; Linux has full globbing\n"
@@ -1459,6 +1526,49 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 append({f, 1});
         }
         finish();
+        return;
+    }
+    if (cmd == "lx")
+    {
+        // Linux programs on the PS5's own CPU: the runner is a PS5 program, started as `run`
+        // starts one, with a folder of an x86-64 Linux system as its "/".
+        static char run_word[] = "run", runner[] = "/data/ps5term/bin/lxrun.elf",
+                    system_root[] = "/data/ps5term/native/alpine", root_flag[] = "-r",
+                    install_flag[] = "-i", system_name[] = "alpine";
+        if (!install_native_runner(runner))
+        {
+            diagnostic("lx: this build has no Linux runner\n", 1);
+            return;
+        }
+        std::array<char *, 40> words{};
+        int count = 0;
+        words[static_cast<std::size_t>(count++)] = run_word;
+        words[static_cast<std::size_t>(count++)] = runner;
+        if (argc == 2 && std::strcmp(argv[1], "--install") == 0)
+        {
+            ::mkdir("/data/ps5term/native", 0755);
+            words[static_cast<std::size_t>(count++)] = install_flag;
+            words[static_cast<std::size_t>(count++)] = system_name;
+            words[static_cast<std::size_t>(count++)] = system_root;
+        }
+        else
+        {
+            struct stat st
+            {
+            };
+            if (::stat("/data/ps5term/native/alpine/bin", &st) != 0)
+            {
+                diagnostic("lx: no Linux system yet. Run: lx --install  (fetches Alpine Linux, "
+                           "about 4 MB)\n",
+                           1);
+                return;
+            }
+            words[static_cast<std::size_t>(count++)] = root_flag;
+            words[static_cast<std::size_t>(count++)] = system_root;
+            for (int i = 1; i < argc && count < 36; ++i)
+                words[static_cast<std::size_t>(count++)] = argv[i];
+        }
+        execute_command(count, words.data());
         return;
     }
     if (cmd == "run")
