@@ -1300,6 +1300,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         }
     }
     // ---- Shell builtins ----
+    if (extra_command(cmd, argc, argv))
+        return;
     if (cmd == "help")
     {
         append(
@@ -1309,6 +1311,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "  system: pwd cd id uname [-asnrm] hostname whoami date basename dirname\n"
             "          ps [-f] kill [-SIG|-l] PID uptime free [-h] nproc sysinfo sysctl NAME\n"
             "  other:  echo printf sleep env export unset true false clear help\n"
+            "          qr TEXT shows a QR code for a phone to scan (an address, a link)\n"
             "  programs: run PATH [ARGS] runs a PS5 ELF program in this tab (needs an ELF\n"
             "          loader on port 9021; Ctrl+C interrupts; no TTY, so the size is fixed)\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"

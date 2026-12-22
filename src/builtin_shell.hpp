@@ -177,6 +177,8 @@ class BuiltinShell
     bool input_text(int arg, int argc, char **argv, std::string_view &text) noexcept;
     void execute_command(int argc, char **argv) noexcept;
     void system_command(std::string_view cmd, int argc, char **argv) noexcept;
+    // Commands kept in shell_extra.cpp; false when `cmd` is not one of them.
+    bool extra_command(std::string_view cmd, int argc, char **argv) noexcept;
     void advance_pipe() noexcept;
     // Commands with state across ticks
     void cat_next() noexcept;

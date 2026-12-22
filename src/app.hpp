@@ -6,6 +6,8 @@
 #include "linux_environments.hpp"
 #include "mouse.hpp"
 #include "pointer.hpp"
+#include "qr.hpp"
+#include "saved_commands.hpp"
 #include "research.hpp"
 #include "ssh_service.hpp"
 #include "settings.hpp"
@@ -200,6 +202,11 @@ class App
     std::array<char, 48> address_{};
     std::uint64_t next_address_ = 0;
     void toggle_ssh() noexcept;
+    // The SSH address as a QR code for a phone's SSH app; encoded again only when it changes.
+    qr::Code ssh_qr_;
+    std::array<char, 96> ssh_qr_text_{};
+    void draw_qr(ps5::demo::Canvas &canvas, const qr::Code &code, int x, int y,
+                 int module) noexcept;
     void draw_settings(ps5::demo::Canvas &canvas) noexcept;
     bool about_open_ = false; // The About page, shown in place of Settings.
     void draw_about(ps5::demo::Canvas &canvas) noexcept;
@@ -291,6 +298,23 @@ class App
     void menu_action(ui::MenuItem item) noexcept;
     void copy() noexcept;
     void paste() noexcept;
+    void insert_text(std::string_view text) noexcept;
+    // Saved commands (app_commands.cpp): a list over the terminal, from the actions menu.
+    SavedCommands commands_;
+    bool commands_open_ = false;
+    unsigned commands_focus_ = 0; // 0: the Save row; 1..: the commands
+    unsigned commands_armed_ = 0; // the row waiting for a second Remove, else 0
+    std::uint64_t commands_armed_until_ = 0;
+    const char *commands_notice_ = "";
+    bool commands_problem_ = false;
+    void open_commands() noexcept;
+    void commands_key(Key key, char character) noexcept;
+    void commands_controller(std::uint32_t pressed) noexcept;
+    void commands_click() noexcept;
+    void commands_activate(unsigned row) noexcept;
+    void commands_remove(unsigned row) noexcept;
+    std::string_view commands_source() const noexcept; // what the Save row would save
+    void draw_commands(ps5::demo::Canvas &canvas) noexcept;
     void select_all() noexcept;
     void clear_screen() noexcept;
     void close_settings() noexcept;

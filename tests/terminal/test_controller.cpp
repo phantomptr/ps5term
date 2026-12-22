@@ -557,7 +557,7 @@ struct AppTest
         // Copy and Paste cannot run yet, so focus starts on Select all and skips them.
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_all));
         app.key(Key::up);
-        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::focus_pane));
+        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::saved_commands));
         app.key(Key::down);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_all));
         app.key(Key::enter);
@@ -616,6 +616,92 @@ struct AppTest
         move_to(app, x, y, 0, now);
         button(app, which, now);
         button(app, 0, now);
+    }
+    // Saved commands: the list from the actions menu, with each input alone.
+    static void saved_commands()
+    {
+        char pattern[] = "/tmp/ps5term-app-commands-XXXXXX";
+        const std::string root = mkdtemp(pattern);
+        const std::string directory = root + "/ps5term", path = directory + "/commands";
+        App app;
+        new (&app.commands_) SavedCommands(directory.c_str(), path.c_str());
+        std::uint64_t now = 10000000;
+        app.now_ = now;
+        // Controller: L3 menu, up to the last item, Cross opens the list on its Save row.
+        app.controller(0x0002, 0x0002);
+        app.controller(0x0010, 0x0010);
+        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::saved_commands));
+        app.controller(0x4000, 0x4000);
+        assert(app.commands_open_ && !app.menu_open_ && app.commands_focus_ == 0);
+        // Nothing typed or copied: Save explains, and nothing is written.
+        app.controller(0x4000, 0x4000);
+        assert(app.commands_problem_ && app.commands_.count() == 0);
+        app.controller(0x2000, 0x2000); // Circle closes; the editor is untouched
+        assert(!app.commands_open_);
+        // Keyboard: type a line, Ctrl+Shift+M, Enter saves it; the list owns the keys.
+        for (const char ch : std::string_view("ls -la /data"))
+            app.key(Key::character, ch);
+        app.key(Key::saved_commands);
+        assert(app.commands_open_);
+        app.key(Key::enter);
+        assert(app.commands_.count() == 1 && app.commands_focus_ == 1 && !app.commands_problem_);
+        app.key(Key::character, 'x');
+        assert(app.editor_.text() == "ls -la /data");
+        app.key(Key::up);
+        app.key(Key::enter); // the same line again: no duplicate
+        assert(app.commands_.count() == 1);
+        // Using a command types it on the input line and closes the list.
+        app.editor_.clear();
+        app.key(Key::down);
+        app.key(Key::enter);
+        assert(!app.commands_open_ && app.editor_.text() == "ls -la /data");
+        // 1-9 use that command directly.
+        app.editor_.clear();
+        app.key(Key::saved_commands);
+        app.key(Key::character, '1');
+        assert(!app.commands_open_ && app.editor_.text() == "ls -la /data");
+        // Copied text is saved when nothing is typed; Remove needs a second press.
+        app.editor_.clear();
+        app.clipboard_.set("uname -a\n");
+        app.key(Key::saved_commands);
+        assert(app.commands_focus_ == 1);
+        app.key(Key::up);
+        app.key(Key::enter);
+        assert(app.commands_.count() == 2 && app.commands_.at(1) == "uname -a");
+        app.controller(0x8000, 0x8000); // Square on row 2
+        assert(app.commands_.count() == 2 && app.commands_armed_ == 2);
+        app.now_ = now += 6000000; // too late: asks again
+        app.controller(0x8000, 0x8000);
+        assert(app.commands_.count() == 2);
+        app.controller(0x8000, 0x8000);
+        assert(app.commands_.count() == 1 && app.commands_focus_ == 1);
+        // Mouse: click the row to use it; Remove at its right; outside and right-click close.
+        const auto row = ui::commands_row(1);
+        click(app, row.x + 100, row.y + 10, now);
+        assert(!app.commands_open_ && app.editor_.text() == "ls -la /data");
+        app.key(Key::saved_commands);
+        const auto remove = ui::commands_remove(1);
+        click(app, remove.x + 20, remove.y + 10, now);
+        assert(app.commands_open_ && app.commands_.count() == 1);
+        app.now_ = now;
+        click(app, remove.x + 20, remove.y + 10, now);
+        assert(app.commands_.count() == 0);
+        click(app, 100, 500, now); // outside the panel
+        assert(!app.commands_open_);
+        app.key(Key::saved_commands);
+        click(app, 900, 500, now, 2);
+        assert(!app.commands_open_ && !app.menu_open_);
+        // Opening Settings closes the list; the file survives a new App.
+        app.key(Key::saved_commands);
+        app.key(Key::character, ' '); // Save row: saves the typed line
+        assert(app.commands_.count() == 1);
+        app.key(Key::settings);
+        assert(app.settings_open_ && !app.commands_open_);
+        SavedCommands again(directory.c_str(), path.c_str());
+        again.load();
+        assert(again.count() == 1 && again.at(0) == "ls -la /data");
+        std::system(("rm -rf '" + root + "'").c_str());
+        std::puts("PASS: saved commands with controller, keyboard and mouse");
     }
     static void mouse()
     {
@@ -740,6 +826,7 @@ struct AppTest
 int main()
 {
     term::AppTest::run();
+    term::AppTest::saved_commands();
     std::puts(
         "PASS: controller typing, shift/delete, safe cancel, Settings/back, offline interrupt");
 }

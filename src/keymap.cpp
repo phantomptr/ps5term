@@ -45,6 +45,11 @@ void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexce
         cb(k == 22 ? Key::settings : k == 14 ? Key::toggle_keyboard : Key::select_text, 0);
         return;
     }
+    if ((mods & 0x11) && (mods & 0x22) && k == 16) // M
+    {
+        cb(Key::saved_commands, 0);
+        return;
+    }
     if ((mods & 0x11) && (mods & 0x22) && k >= 30 && k <= 33)
     {
         cb(Key::go_tab, static_cast<char>(k - 30));

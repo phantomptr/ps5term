@@ -149,11 +149,12 @@ enum class MenuItem
     toggle_split,
     focus_pane,
     divider_left,
-    divider_right
+    divider_right,
+    saved_commands
 };
 // No pointer tables in constant data: the native converter cannot place a
 // .data.rel.ro section (see tools/build.sh), so labels come from a switch.
-constexpr std::size_t menu_items = 14;
+constexpr std::size_t menu_items = 15;
 constexpr std::string_view menu_label(MenuItem item) noexcept
 {
     switch (item)
@@ -186,6 +187,8 @@ constexpr std::string_view menu_label(MenuItem item) noexcept
         return N_("Find text");
     case MenuItem::select_text:
         return N_("Select text");
+    case MenuItem::saved_commands:
+        return N_("Saved commands");
     case MenuItem::none:
         break;
     }
@@ -194,6 +197,20 @@ constexpr std::string_view menu_label(MenuItem item) noexcept
 constexpr int menu_width = 260, menu_item_height = 44;
 Rect menu_rect(int px, int py) noexcept; // opens at the pointer, kept on screen
 MenuItem menu_item(const Rect &menu, int px, int py) noexcept;
+
+// Saved commands list (actions menu > Saved commands): a panel over the terminal. Row 0
+// saves the typed line or the copied text; rows 1..12 are the commands, each with Remove.
+constexpr std::size_t commands_rows = 13;
+constexpr Rect commands_panel{360, 180, 1200, 56 + 13 * 40 + 76};
+constexpr Rect commands_row(unsigned row) noexcept
+{
+    return {commands_panel.x + 16, commands_panel.y + 56 + static_cast<int>(row) * 40,
+            commands_panel.w - 32, 36};
+}
+constexpr Rect commands_remove(unsigned row) noexcept
+{
+    return {commands_panel.x + commands_panel.w - 216, commands_row(row).y, 200, 36};
+}
 
 // Wheel: 3 lines per notch, a page (12 lines) per notch with Shift. Positive
 // is away from the user (up): it scrolls back into history.

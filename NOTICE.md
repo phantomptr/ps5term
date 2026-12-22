@@ -87,6 +87,11 @@ The unmodified `include/` and `src/` files and their hashes are recorded in
 `third_party/libvterm/source.json`; `tools/verify-vterm.py` checks them before
 host or native compilation. No upstream binaries are included.
 
+QR codes (the `qr` command and the SSH address in Settings) are made by the QR Code
+generator library 1.8.0 by Project Nayuki under the MIT license, preserved at
+`third_party/qrcodegen/LICENSE`; the two unmodified C files and their hashes are recorded
+in `third_party/qrcodegen/source.json`.
+
 PS5Term includes terminal, input, settings and service lifecycle code under
 GPL-3.0-or-later. The local command backend derives from shsrv by John Törnblom.
 The legacy SSH service derives from intestinate/ps5sshd, wolfSSH and wolfSSL.

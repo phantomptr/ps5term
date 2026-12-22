@@ -48,6 +48,12 @@
   sftp -P 2222 ps5term@<PS5-IP>             # The PS5's own files.
   ```
 
+- **A QR code for your phone.** With SSH on, Settings shows a QR code of the SSH address:
+  scan it with a phone and its SSH app opens the connection. `qr TEXT` in the built-in
+  shell shows a code for any text or link.
+- **Saved commands.** Keep the lines you run often and bring one back with a couple of
+  presses instead of typing it: actions menu → Saved commands (Ctrl+Shift+M). They live in
+  `/data/ps5term/commands`, one per line.
 - **In your language.** All 21 languages of the website: English, Chinese (Simplified and
   Traditional), Hindi, Spanish, Arabic, Bengali, Polish, Portuguese, Russian, Japanese, German,
   French, Korean, Turkish, Vietnamese, Indonesian, Italian, Thai, Hungarian and Persian. It

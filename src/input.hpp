@@ -48,7 +48,8 @@ enum class Key
     alt,      // Alt+key; the character says which
     function, // F1, F7..F12 for programs; the character is the number
     copy,     // Ctrl+Shift+C, Ctrl+Insert
-    paste     // Ctrl+Shift+V, Shift+Insert
+    paste,    // Ctrl+Shift+V, Shift+Insert
+    saved_commands // Ctrl+Shift+M: the saved commands list
 };
 using KeyHandler = void (*)(Key, char);
 char hid_character(unsigned key, unsigned modifiers, bool caps) noexcept;

@@ -56,6 +56,15 @@ int main()
     term::BuiltinShell a(root), b(root);
     auto original = fs::current_path();
     assert(run(a, "pwd").find(root) != std::string::npos);
+    {
+        // qr: half-block art, black on white; the same from a pipe; too long is refused.
+        const auto art = run(a, "qr ssh://linux@192.168.1.2:2222");
+        assert(art.find("\033[38;2;0;0;0;48;2;255;255;255m") == 0 && art.find("\xe2\x96\x88") != std::string::npos);
+        assert(run(a, "echo ssh://linux@192.168.1.2:2222 | qr") == art);
+        assert(run(a, "qr").find("usage: qr TEXT") != std::string::npos && a.exit_status() == 2);
+        assert(run(a, "qr " + std::string(272, 'a')).find("too long") != std::string::npos);
+        assert(a.exit_status() == 1);
+    }
     assert(run(a, "cd child").find("cd:") == std::string::npos);
     assert(run(a, "pwd").find(std::string(root) + "/child") != std::string::npos);
     assert(run(b, "pwd").find(std::string(root) + "/child") == std::string::npos);

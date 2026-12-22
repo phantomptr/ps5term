@@ -1,5 +1,6 @@
 // PS5Term - native terminal UI. GPL-3.0-or-later.
 #include "app.hpp"
+#include "app_style.hpp"
 #include "build_info.hpp"
 #include "i18n.hpp"
 #include "diagnostics.hpp"
@@ -17,19 +18,9 @@ namespace term
 App app;
 namespace
 {
-using ps5::demo::Color;
-constexpr Color rgb(unsigned r, unsigned g, unsigned b)
-{
-    return static_cast<Color>(0xff000000U | b << 16 | g << 8 | r);
-}
-constexpr auto bg = rgb(10, 15, 23), surface = rgb(17, 24, 35), edge = rgb(34, 47, 62),
-               text = rgb(212, 224, 237), muted = rgb(119, 140, 160), cyan = rgb(89, 229, 206),
-               blue = rgb(125, 175, 255);
-constexpr auto selection_bg = rgb(38, 72, 112), hover_bg = rgb(48, 64, 84);
+using namespace style;
 constexpr const char *data_directory = "/data/ps5term";
 constexpr const char *speed_file = "/data/ps5term/mouse.speed";
-constexpr Color palette[] = {muted, rgb(255, 120, 137), cyan, rgb(238, 205, 128),
-                             blue,  rgb(199, 153, 245), cyan, text};
 constexpr std::string_view lower = "1234567890-=qwertyuiop[]asdfghjkl;'\\zxcvbnm,./` ";
 constexpr std::string_view upper = "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"|ZXCVBNM<>?~ ";
 std::string_view slice(std::string_view s, std::size_t start, std::size_t n)
@@ -53,10 +44,6 @@ Color blend(Color from, Color to, unsigned alpha)
         out |= ((x * (255 - alpha) + y * alpha) / 255) << shift;
     }
     return static_cast<Color>(out);
-}
-unsigned to_unsigned(int value)
-{
-    return value < 0 ? 0 : static_cast<unsigned>(value);
 }
 void on_raw_keyboard(std::uint32_t mods, const std::uint16_t *keys, int count, bool connected,
                      bool intercepted)
@@ -151,6 +138,19 @@ void App::key(Key k, char ch) noexcept
         if (k == Key::escape || k == Key::enter || k == Key::backspace ||
             (k == Key::character && ch == ' ') || k == Key::function)
             about_open_ = false;
+        return;
+    }
+    if (k == Key::saved_commands)
+    {
+        if (commands_open_)
+            commands_open_ = false;
+        else if (!settings_open_)
+            open_commands();
+        return;
+    }
+    if (commands_open_ && !settings_open_)
+    {
+        commands_key(k, ch);
         return;
     }
     if (settings_open_)
@@ -522,6 +522,7 @@ void App::key(Key k, char ch) noexcept
     case Key::previous_tab:
     case Key::select_text:
     case Key::go_tab:
+    case Key::saved_commands:
     case Key::insert: // no insert mode in the built-in line editor
         break;
     case Key::search:
@@ -750,6 +751,11 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
 #endif
         return;
     }
+    if (commands_open_)
+    {
+        commands_controller(p);
+        return;
+    }
     if (menu_open_)
     {
         // An open menu owns input; nothing reaches the program underneath.
@@ -952,6 +958,8 @@ void App::draw(ps5::demo::Canvas &c) noexcept
             draw_search(c);
         if (menu_open_)
             draw_menu(c);
+        if (commands_open_)
+            draw_commands(c);
     }
     draw_pointer(c);
 }
@@ -1233,6 +1241,18 @@ void App::toggle_ssh() noexcept
         model().feed(enabled ? "\n[Settings] SSH enabled.\n"
                              : "\n[Settings] SSH disabled; server sessions will disconnect.\n");
 }
+void App::draw_qr(ps5::demo::Canvas &c, const qr::Code &code, int x, int y, int module) noexcept
+{
+    const int side = (code.size + 2 * qr::quiet) * module;
+    c.rectangle(to_unsigned(x), to_unsigned(y), to_unsigned(side), to_unsigned(side),
+                rgb(255, 255, 255));
+    for (int row = 0; row < code.size; ++row)
+        for (int col = 0; col < code.size; ++col)
+            if (code.dark(col, row))
+                c.rectangle(to_unsigned(x + (col + qr::quiet) * module),
+                            to_unsigned(y + (row + qr::quiet) * module), to_unsigned(module),
+                            to_unsigned(module), rgb(0, 0, 0));
+}
 void App::update_address() noexcept
 {
     address_[0] = 0;
@@ -1330,7 +1350,33 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
         c.text(96, 430, command.data(), 2, text);
 #endif
     }
-    else
+    if (ssh_enabled_ && ssh_.listening() && address_[0])
+    {
+        // A phone's SSH app opens ssh:// links: the Linux shell when there is one.
+        char link[96];
+        std::snprintf(link, sizeof link, "ssh://%s@%s:%u",
+#if defined(PS5TERM_OWNED_SSH)
+                      Connection::linux_available() ? "linux" : ssh_user,
+#else
+                      ssh_user,
+#endif
+                      address_.data(), ssh_.port());
+        if (std::strcmp(link, ssh_qr_text_.data()) != 0)
+        {
+            std::snprintf(ssh_qr_text_.data(), ssh_qr_text_.size(), "%s", link);
+            qr::encode(link, ssh_qr_);
+        }
+        if (ssh_qr_.size)
+        {
+            constexpr int module = 8;
+            const int side = (ssh_qr_.size + 2 * qr::quiet) * module;
+            draw_qr(c, ssh_qr_, 1804 - side, 306, module);
+            const auto caption = tr("Scan with a phone to connect");
+            c.text(to_unsigned(1804 - static_cast<int>(i18n::cells(caption)) * 7), 306 + to_unsigned(side) + 10,
+                   caption, 1, muted);
+        }
+    }
+    if (!(ssh_enabled_ && ssh_.listening()))
         c.text(96, 380,
                ssh_enabled_ ? tr("SSH is enabled. Check the service status above.")
                             : tr("SSH is off. Your preference is saved on this console."),
@@ -1726,7 +1772,7 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
         return;
     }
     if (split_ && !settings_open_ && !password_entry_.active() && !menu_open_ && !search_open_ &&
-        (s.buttons & 1) && !(mouse_buttons_ & 1) &&
+        !commands_open_ && (s.buttons & 1) && !(mouse_buttons_ & 1) &&
         std::abs(pointer_.x - ui::divider_x(split_left_)) <= 12 && pointer_.y >= 202 &&
         pointer_.y < 202 + (keyboard_ ? 420 : 626))
     {
@@ -1742,6 +1788,17 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
     }
     const auto pressed = s.buttons & ~mouse_buttons_, released = mouse_buttons_ & ~s.buttons;
     mouse_buttons_ = s.buttons;
+    if (commands_open_ && !settings_open_ && !password_entry_.active())
+    {
+        // The saved commands list owns the mouse: click a row, right-click closes.
+        if (pressed & 1)
+            commands_click();
+        if (pressed & 2)
+            commands_open_ = false;
+        if (released & 1)
+            drag_mode_ = 0;
+        return;
+    }
     if (((pressed & 7U) || s.wheel) && focus_pointer_pane())
     {
         mouse_buttons_ = s.buttons;
@@ -2176,6 +2233,9 @@ void App::menu_action(ui::MenuItem item) noexcept
     case ui::MenuItem::search:
         open_search();
         break;
+    case ui::MenuItem::saved_commands:
+        open_commands();
+        break;
     case ui::MenuItem::select_text:
         keyboard_ = false;
         output_selection_ = true;
@@ -2254,18 +2314,25 @@ void App::paste() noexcept
 {
     if (settings_open_ || clipboard_.text().empty())
         return;
+    insert_text(clipboard_.text());
+}
+// Text into the program (as a paste) or into the built-in shell's input line.
+void App::insert_text(std::string_view value) noexcept
+{
     std::size_t size = 0;
     if (active_connection().native())
     {
         // A program gets line structure intact: newline becomes Enter and tabs stay.
         // Other control bytes go, so pasted text can never end bracketed paste early.
-        for (char ch : clipboard_.text())
+        for (char ch : value)
         {
             const auto byte = static_cast<unsigned char>(ch);
             if (ch == '\n')
                 ch = '\r';
             else if ((byte < 32 && ch != '\t' && ch != '\r') || byte == 127)
                 continue;
+            if (size == paste_buffer_.size())
+                break;
             paste_buffer_[size++] = ch;
         }
         scroll_ = 0;
@@ -2273,9 +2340,9 @@ void App::paste() noexcept
     }
     else
     {
-        char text[Editor::limit];
-        size = ui::paste_text(clipboard_.text(), text, sizeof(text));
-        editor().insert({text, size});
+        char line[Editor::limit];
+        size = ui::paste_text(value, line, sizeof(line));
+        editor().insert({line, size});
     }
     log_.line("paste %zu bytes", size);
 }
@@ -2431,6 +2498,7 @@ void App::open_settings() noexcept
     password_visible_ = false;
     password_entry_.cancel();
     menu_open_ = false;
+    commands_open_ = false;
 }
 void App::close_settings() noexcept
 {
@@ -3178,6 +3246,7 @@ void App::move_menu_focus(int direction) noexcept
 bool App::program_owns_function_keys() const noexcept
 {
     return !settings_open_ && !menu_open_ && !search_open_ && !output_selection_ &&
+           !commands_open_ &&
            active_connection().native() && active_connection().connected();
 }
 unsigned App::open_tabs() const noexcept

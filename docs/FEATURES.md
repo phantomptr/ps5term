@@ -37,6 +37,9 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Resize split panes | Ctrl+Shift+Left / Right | Drag the divider between panes | L3 → Divider left / Divider right |
 | Switch tabs | Ctrl+Shift+1-4, or Ctrl+Page Up / Down (programs get these with one tab) | Click a tab | L3 → Previous tab / Next tab |
 | Find text in retained output | Ctrl+Shift+F; type query; Enter/Down next, Up previous, F5 refresh, Esc close | Right-click → Find text; Previous/Next/Refresh/Close buttons | L3 → Find text; Triangle types; L1/R1 cycle; Circle closes |
+| Saved commands: save the typed line (or copied text), use one, remove one | Ctrl+Shift+M; Up/Down, Enter uses, Delete removes (twice), 1-9 use that one, Esc closes | Right-click → Saved commands; click a row, Remove at its right, right-click closes | L3 → Saved commands; D-pad, Cross uses, Square removes (twice), Circle closes |
+| QR code of the SSH address, for a phone | Shown in Settings while SSH is on | Shown in Settings | Shown in Settings |
+| QR code of any text | `qr TEXT` in the built-in shell | On-screen keyboard | On-screen keyboard |
 | Scroll output | Page Up/Down in the built-in shell; Shift+Page Up/Down in Linux | Wheel; Shift+wheel for pages | D-pad |
 | Mouse in programs | - | Programs that ask get the mouse; hold Shift, or use Select text, to select | - |
 | Stop Linux, Grow storage, Remove an environment, Delete disk or backup (confirm) | Press again within 5 s | Click again | Cross again |
