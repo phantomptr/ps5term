@@ -2,9 +2,9 @@
 # PS5Term - native SSH payload. SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-sdk=${PS5_PAYLOAD_SDK:-$root/.deps/backend/ps5-payload-sdk}
+sdk=${PS5_PAYLOAD_SDK:-$root/.deps/backend/sdk-v0.50/ps5-payload-sdk}
 [[ -x "$sdk/bin/prospero-clang" ]] || {
-    echo 'Set PS5_PAYLOAD_SDK to an installed v0.45 SDK (for example /opt/ps5-payload-sdk).' >&2
+    echo 'Set PS5_PAYLOAD_SDK to an installed v0.50 SDK (for example /opt/ps5-payload-sdk).' >&2
     exit 2
 }
 export PS5_PAYLOAD_SDK="$sdk"
