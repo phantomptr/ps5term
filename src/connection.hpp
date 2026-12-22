@@ -84,6 +84,11 @@ class Connection
     {
         return linux_vm_.delete_storage();
     }
+    // Ports the owner opened into Linux for this run (linux-port); see LinuxSubsystem.
+    unsigned linux_open_ports(LinuxPort *out, unsigned capacity, unsigned &listening) const noexcept
+    {
+        return linux_vm_.open_ports(out, capacity, listening);
+    }
     // The Linux data disk's size in MiB; 0 when there is none yet.
     unsigned storage_mib() const noexcept
     {
@@ -107,6 +112,14 @@ class Connection
     {
         return native_ || linux_ || (program_mode_ && program_raw_);
     }
+    // The built-in shell's current directory (Tab completion of file names).
+    std::string_view shell_directory() const noexcept
+    {
+        return builtin_.directory();
+    }
+    // Starts the built-in shell in `directory` (the folder of the last session) when that
+    // is still a folder; otherwise it stays in /data. Only before the first command.
+    bool restore_shell_directory(const char *directory) noexcept;
     bool running_program() const noexcept
     {
         return program_mode_;

@@ -154,6 +154,25 @@ void Editor::erase() noexcept
         text_[i] = text_[i + 1];
     --size_;
 }
+void Editor::replace(std::size_t start, std::size_t end, std::string_view text) noexcept
+{
+    if (start > end || end > size_)
+        return;
+    cursor_ = end;
+    while (cursor_ > start)
+        backspace();
+    insert(text);
+}
+void Editor::remember(std::string_view line) noexcept
+{
+    const auto saved_text = text_;
+    const auto saved_size = size_, saved_cursor = cursor_;
+    set(line);
+    commit(); // Cleans the line as typing would, skips an empty or repeated one.
+    text_ = saved_text;
+    size_ = saved_size;
+    cursor_ = saved_cursor;
+}
 void Editor::commit() noexcept
 {
     if (size_ && (!history_count_ || text() != std::string_view(history_[history_count_ - 1].data(),

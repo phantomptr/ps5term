@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <netinet/in.h>
+#include <sys/socket.h>
 #define PS5_NET_SOCKET_LIMIT 64
 typedef struct {
  int fds[PS5_NET_SOCKET_LIMIT];
@@ -17,6 +18,9 @@ void ps5_net_sockets_leave(void);
 void ps5_net_sockets_destroy(Ps5NetSockets *);
 int ps5_net_socket(int domain,int type,int protocol);
 int ps5_net_socket_close(int fd);
+/* A connection accepted on an owned listening socket (a port opened into Linux) becomes
+ * owned too, within the same limit. */
+int ps5_net_accept(int fd,struct sockaddr *address,socklen_t *length);
 void ps5_net_socket_nonblock(int fd);
 /* Owned-descriptor ioctl. FIONREAD falls back to a bounded datagram size when
  * the socket layer rejects it, instead of silently dropping every datagram. */

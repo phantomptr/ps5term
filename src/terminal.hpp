@@ -75,6 +75,25 @@ class Editor
     }
     void commit() noexcept;
     void history(int direction) noexcept;
+    // Replaces [start, end) with text (Tab completion); the cursor ends after it.
+    void replace(std::size_t start, std::size_t end, std::string_view text) noexcept;
+    void set(std::string_view text) noexcept
+    {
+        clear();
+        insert(text);
+    }
+    // Adds an earlier line as if it had been run (history kept between launches).
+    void remember(std::string_view line) noexcept;
+    // Earlier lines, oldest first (history search).
+    std::size_t history_count() const noexcept
+    {
+        return history_count_;
+    }
+    std::string_view history_at(std::size_t index) const noexcept
+    {
+        return index < history_count_ ? std::string_view(history_[index].data(), lengths_[index])
+                                      : std::string_view{};
+    }
     std::string_view text() const noexcept
     {
         return {text_.data(), size_};

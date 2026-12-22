@@ -3,6 +3,7 @@
 #include "connection.hpp"
 #include "demo_renderer.hpp"
 #include "input.hpp"
+#include "linux_bridge.hpp"
 #include "linux_environments.hpp"
 #include "mouse.hpp"
 #include "pointer.hpp"
@@ -189,6 +190,9 @@ class App
     unsigned text_style_ = 2;
     void cycle_text_size() noexcept;
     void cycle_language() noexcept;
+    void cycle_theme() noexcept;
+    void use_theme(unsigned theme) noexcept; // the app's colours and every tab's terminal
+    void theme_model(TerminalModel &model) noexcept;
     Research research_;
     bool settings_open_ = false, ssh_enabled_ = false, settings_error_ = false;
     bool password_visible_ = false;
@@ -299,6 +303,28 @@ class App
     void copy() noexcept;
     void paste() noexcept;
     void insert_text(std::string_view text) noexcept;
+    // The built-in shell's input line (app_editing.cpp): Tab completes a command or a file
+    // name; Ctrl+R searches earlier lines as you type.
+    void complete_line() noexcept;
+    bool history_search_ = false;
+    std::array<char, 64> history_query_{};
+    std::size_t history_query_size_ = 0, history_match_ = 0; // match: index + 1, 0 = none
+    std::array<char, Editor::limit> history_draft_{};
+    std::size_t history_draft_size_ = 0;
+    void begin_history_search() noexcept;
+    void end_history_search(bool keep) noexcept;
+    bool history_search_key(Key key, char character) noexcept; // false: handle it as usual
+    void history_search_find(std::size_t before) noexcept;
+    // `ps5` inside Linux: answered while the guest runs (linux_bridge.hpp).
+    LinuxBridge bridge_;
+    bool bridge_active_ = false;
+    // Carried to the next launch (app_session.cpp): earlier lines and the shell's folder.
+    const char *session_directory_ = "/data/ps5term/private";
+    std::array<char, 1024> session_saved_directory_{"/data"};
+    std::uint64_t session_next_check_ = 0;
+    void load_session() noexcept;
+    void save_history() noexcept;
+    void tick_session() noexcept;
     // Saved commands (app_commands.cpp): a list over the terminal, from the actions menu.
     SavedCommands commands_;
     bool commands_open_ = false;

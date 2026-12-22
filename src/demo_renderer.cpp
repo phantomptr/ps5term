@@ -11,6 +11,7 @@
 #include "font_atlas.hpp"
 #include "text_metrics.hpp"
 #include "i18n.hpp"
+#include "wide_font.hpp"
 
 #include <algorithm>
 #include <array>
@@ -548,6 +549,57 @@ unsigned Canvas::draw_run(unsigned x, unsigned y, const term::i18n::Run &run, un
     if (y >= above && x < frame_width)
         draw_coverage(pixels_, x, y - above, target, tw, th, static_cast<std::uint32_t>(color));
     return tw;
+}
+
+// A wide (two-cell) character from the wide font file: 20x20 at the normal size, an area
+// average of that at the others.
+bool Canvas::wide_glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color,
+                        unsigned style) noexcept
+{
+    if (x >= frame_width || y >= frame_height)
+        return false;
+    const auto *packed = term::wide_font::glyph(code_point);
+    if (!packed)
+        return false;
+    constexpr unsigned side = term::wide_font::cell;
+    std::uint8_t source[side * side];
+    for (unsigned i = 0; i < side * side; ++i)
+    {
+        const unsigned level = (i & 1U) ? packed[i / 2] & 15U : packed[i / 2] >> 4;
+        source[i] = static_cast<std::uint8_t>(level * 17U);
+    }
+    const unsigned width = term::text_metrics::advance(style) * 2,
+                   height = term::text_metrics::height(style);
+    const auto foreground = static_cast<std::uint32_t>(color);
+    if (width == side && height == side)
+    {
+        draw_coverage(pixels_, x, y, source, side, side, foreground);
+        return true;
+    }
+    std::uint8_t coverage[30 * 30];
+    if (width > 30 || height > 30)
+        return false;
+    for (unsigned row = 0; row < height; ++row)
+        for (unsigned col = 0; col < width; ++col)
+        {
+            // Source rectangle in 1/(width*height) units of the 20x20 glyph.
+            const unsigned x0 = col * side, x1 = (col + 1) * side, y0 = row * side,
+                           y1 = (row + 1) * side;
+            unsigned sum = 0, area = 0;
+            for (unsigned sy = y0 / height; sy * height < y1 && sy < side; ++sy)
+                for (unsigned sx = x0 / width; sx * width < x1 && sx < side; ++sx)
+                {
+                    const unsigned ox = std::min(x1, (sx + 1) * width) - std::max(x0, sx * width),
+                                   oy = std::min(y1, (sy + 1) * height) -
+                                        std::max(y0, sy * height);
+                    sum += source[sy * side + sx] * ox * oy;
+                    area += ox * oy;
+                }
+            coverage[row * width + col] =
+                static_cast<std::uint8_t>(area ? (sum + area / 2) / area : 0);
+        }
+    draw_coverage(pixels_, x, y, coverage, width, height, foreground);
+    return true;
 }
 
 bool Canvas::glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color,

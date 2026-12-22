@@ -29,6 +29,15 @@
   `grep`, `sha256sum`, `xxd`, pipes, redirects, `;`, `&&` and `||`. Type `help`.
   System commands: `ps`, `kill`, `uptime`, `free`, `nproc`, `sysinfo` and a read-only
   `sysctl`.
+- **Less typing.** In the built-in shell, Tab finishes a command or a file name, and
+  Ctrl+R finds an earlier line as you type part of it. The lines you ran and the folder you
+  were in are there again the next time you open the app.
+- **PS5 commands.** `df -h` shows free space on the PS5's drives, `temps` the CPU and SoC
+  temperature, `notify TEXT` puts a pop-up on the PS5's screen, and `games` lists the
+  titles the app can see (homebrew in `/data/homebrew`, games on extended storage). `top`
+  shows processes, memory and temperature live, and `report` prints the facts a
+  compatibility report asks for. Linux scripts get the PS5 commands through `ps5`:
+  `ps5 notify "backup done"`.
 - **A real Linux shell**, inside the app: a RISC-V Linux 6.12 guest with BusyBox,
   `curl` with HTTPS, `nano`, `tmux`, `htop`, `jq` and `less`. Choose Start Linux
   in Settings, or just connect over SSH. Files in `/mnt/data` persist (16 MiB at first;
@@ -48,12 +57,22 @@
   sftp -P 2222 ps5term@<PS5-IP>             # The PS5's own files.
   ```
 
+  A command over SSH reads what you pipe to it, up to 512 KiB:
+  `command ssh -T -p 2222 ps5term@<PS5-IP> 'cat > /data/notes.txt' < notes.txt`.
+
 - **A QR code for your phone.** With SSH on, Settings shows a QR code of the SSH address:
   scan it with a phone and its SSH app opens the connection. `qr TEXT` in the built-in
   shell shows a code for any text or link.
 - **Saved commands.** Keep the lines you run often and bring one back with a couple of
   presses instead of typing it: actions menu → Saved commands (Ctrl+Shift+M). They live in
   `/data/ps5term/commands`, one per line.
+- **Themes.** Settings → Theme changes the colours of the app and the terminal together:
+  PS5Term, Dracula, Solarized Dark, Gruvbox Dark or High contrast.
+- **Servers in Linux.** `linux-port add 8080` (built-in shell) opens a port on the PS5 to a
+  server running in Linux, so `python3 -m http.server 8080` there is reachable from your
+  computer. Up to eight ports, TCP or UDP; nothing is open until you add one.
+- **Chinese, Japanese and Korean in the terminal.** File names and program output in those
+  scripts are drawn, not replaced with marks.
 - **In your language.** All 21 languages of the website: English, Chinese (Simplified and
   Traditional), Hindi, Spanish, Arabic, Bengali, Polish, Portuguese, Russian, Japanese, German,
   French, Korean, Turkish, Vietnamese, Indonesian, Italian, Thai, Hungarian and Persian. It
@@ -68,10 +87,12 @@
 - The built-in shell is not a full POSIX shell: no other programs, job control or
   scripts. Use the `linux` login or Start Linux for that.
 - Linux runs interpreted, so it suits shell work rather than heavy computation. Its
-  outbound IPv4 network goes through the app, and nothing can connect in to it.
+  outbound IPv4 network goes through the app, and nothing can connect in to it unless you
+  open a port (`linux-port add 8080` in the built-in shell).
   Changes outside `/mnt/data` reset when Linux stops.
-- In the terminal itself, CJK characters show a replacement mark (the app's own screens are
-  translated into every language above).
+- The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
+  text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
+  app's own screens are translated into every language above).
 - Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far.
   Reports from other firmware are welcome.
 

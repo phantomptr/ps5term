@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include "platform/directory.hpp"
 #include "platform/disk_usage.hpp"
@@ -53,6 +54,15 @@ class BuiltinShell
     {
         program_taken_ = true;
     }
+    // Standard input from outside (an SSH exec channel). After expect_input(), a command
+    // that reads its input and has no pipe or < file waits for provide_input(), which the
+    // owner calls once, at end of input (at most text_limit bytes; more fails the command).
+    // The first command to read it gets it all; later ones in the line see empty input.
+    void expect_input() noexcept
+    {
+        input_expected_ = true;
+    }
+    void provide_input(std::string_view bytes, bool truncated = false) noexcept;
     // The program ended (or never started): print why and return to the prompt.
     void program_finished(std::string_view message, int status) noexcept;
 
@@ -68,7 +78,9 @@ class BuiltinShell
         sleeping,
         measuring,
         expanding,
-        program
+        program,
+        awaiting,  // a command wants standard input that has not all arrived yet
+        monitoring // top: a new frame every two seconds until interrupted
     };
     // Allocated when first needed and released when the command line ends.
     enum Slot
@@ -137,6 +149,21 @@ class BuiltinShell
     std::array<EnvEntry, max_env_> env_{};
     int env_count_ = 0;
     bool programs_enabled_ = false, program_taken_ = false;
+    // top (shell_extra.cpp): each process's CPU time at the last frame, to show what it
+    // used since then.
+    struct MonitorSample
+    {
+        int pid = 0;
+        std::uint64_t runtime_us = 0;
+    };
+    std::unique_ptr<MonitorSample[]> monitor_previous_;
+    std::size_t monitor_previous_count_ = 0;
+    std::uint64_t monitor_next_ms_ = 0, monitor_last_ms_ = 0;
+    void monitor_frame(std::uint64_t now_ms) noexcept;
+    bool input_expected_ = false, input_ready_ = false, input_consumed_ = false,
+         input_truncated_ = false;
+    std::unique_ptr<char[]> input_;
+    std::size_t input_size_ = 0;
     std::array<char, 6144> program_args_{};
     std::size_t program_args_size_ = 0;
     // Variable expansion
@@ -172,8 +199,10 @@ class BuiltinShell
     std::string_view pipe_input() noexcept;
     bool has_stdin() const noexcept
     {
-        return pipe_stage_ > 0 || pipeline_.redir_in;
+        return pipe_stage_ > 0 || pipeline_.redir_in || input_ready_;
     }
+    // True when the command should stop and wait for provide_input() instead of failing.
+    bool wait_for_input() noexcept;
     bool input_text(int arg, int argc, char **argv, std::string_view &text) noexcept;
     void execute_command(int argc, char **argv) noexcept;
     void system_command(std::string_view cmd, int argc, char **argv) noexcept;

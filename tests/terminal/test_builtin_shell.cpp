@@ -65,6 +65,88 @@ int main()
         assert(run(a, "qr " + std::string(272, 'a')).find("too long") != std::string::npos);
         assert(a.exit_status() == 1);
     }
+    {
+        // top: one frame into a pipe; in the terminal it repeats until interrupted.
+        auto frame = run(a, "top | cat");
+        assert(frame.find("PID   CPU%") != std::string::npos &&
+               frame.find("\033[2J") == std::string::npos && frame.find("Ctrl+C") == std::string::npos);
+        assert(a.submit("top"));
+        std::string live;
+        char bytes[512];
+        for (unsigned i = 0; i < 50; ++i)
+        {
+            a.tick();
+            while (auto n = a.read(bytes, sizeof bytes))
+                live.append(bytes, n);
+        }
+        assert(a.busy() && live.find("\033[H\033[2J") == 0 &&
+               live.find("Ctrl+C") != std::string::npos);
+        assert(a.interrupt());
+        drain(a);
+        assert(!a.busy() && a.exit_status() == 130);
+        assert(run(a, "top -x").find("usage: top") != std::string::npos);
+        const auto report = run(a, "report");
+        assert(report.find("PS5Term:   development") == 0 &&
+               report.find("Model:") != std::string::npos && a.exit_status() == 0);
+    }
+    {
+        // PS5 commands. On a host: df works on real filesystems; the PS5-only ones say so.
+        auto text = run(a, "df -h /");
+        assert(text.find("Mounted on") != std::string::npos && text.find('%') != std::string::npos);
+        assert(a.exit_status() == 0);
+        assert(run(a, "df /definitely/not/here").find("df: /definitely/not/here") !=
+               std::string::npos);
+        assert(a.exit_status() == 1);
+        assert(run(a, "df").find("Mounted on") != std::string::npos && a.exit_status() == 0);
+        assert(run(a, "df -x").find("usage: df") != std::string::npos);
+        assert(run(a, "notify").find("usage: notify TEXT") != std::string::npos);
+        assert(run(a, "notify hello there").find("did not accept") != std::string::npos);
+        assert(a.exit_status() == 1);
+        assert(run(a, "temps").find("did not report") != std::string::npos);
+        // games: a made-up PS5 tree; ids only from title folders, names from param.json.
+        fs::create_directories(directory / "ps5/user/app/PPSA01234");
+        fs::create_directories(directory / "ps5/user/app/CUSA00001");
+        fs::create_directories(directory / "ps5/user/app/not-a-title");
+        fs::create_directories(directory / "ps5/user/appmeta/PPSA01234");
+        fs::create_directories(directory / "ps5/data/homebrew/FAKE99260/sce_sys");
+        std::ofstream(directory / "ps5/user/appmeta/PPSA01234/param.json")
+            << R"({"localizedParameters":{"en-US":{"titleName":"First Game"}}})";
+        std::ofstream(directory / "ps5/data/homebrew/FAKE99260/sce_sys/param.json")
+            << R"({"titleName":"PS5Term"})";
+        assert(run(a, "games").find("no folder of titles") != std::string::npos &&
+               a.exit_status() == 1);
+        run(a, "export PS5TERM_ROOT=" + (directory / "ps5").string());
+        assert(a.exit_status() == 0);
+        text = run(a, "games");
+        assert(text.find("PPSA01234  First Game\n") != std::string::npos);
+        assert(text.find("CUSA00001  (no name)\n") != std::string::npos);
+        assert(text.find("FAKE99260  PS5Term\n") != std::string::npos);
+        assert(text.find("not-a-title") == std::string::npos && a.exit_status() == 0);
+        assert(run(a, "games | wc -l").find("3") != std::string::npos);
+        // linux-port: the owner's list of ports opened into Linux.
+        fs::create_directories(directory / "ps5/data/ps5term");
+        assert(run(a, "linux-port").find("No ports are open") != std::string::npos);
+        assert(run(a, "linux-port add 8080 80").find("tcp PS5 8080 -> Linux 80") !=
+               std::string::npos);
+        assert(a.exit_status() == 0);
+        assert(run(a, "linux-port add udp 5353").find("udp PS5 5353 -> Linux 5353") !=
+               std::string::npos);
+        assert(run(a, "linux-port add 8080").find("already open") != std::string::npos);
+        assert(a.exit_status() == 1);
+        assert(run(a, "linux-port add 2222").find("1024-65535") != std::string::npos);
+        assert(a.exit_status() == 2);
+        assert(run(a, "linux-port add 80").find("1024-65535") != std::string::npos);
+        text = run(a, "linux-port list");
+        assert(text.find("tcp  PS5 8080 -> Linux 80\n") != std::string::npos &&
+               text.find("udp  PS5 5353 -> Linux 5353\n") != std::string::npos);
+        assert(run(a, "linux-port remove 9000").find("not open") != std::string::npos);
+        assert(run(a, "linux-port remove 8080").find("Closed: tcp PS5 8080") != std::string::npos);
+        assert(run(a, "linux-port remove udp 5353").find("Closed: udp") != std::string::npos);
+        assert(run(a, "linux-port").find("No ports are open") != std::string::npos);
+        assert(run(a, "linux-port open 8080").find("usage: linux-port") != std::string::npos);
+        run(a, "unset PS5TERM_ROOT");
+        fs::remove_all(directory / "ps5");
+    }
     assert(run(a, "cd child").find("cd:") == std::string::npos);
     assert(run(a, "pwd").find(std::string(root) + "/child") != std::string::npos);
     assert(run(b, "pwd").find(std::string(root) + "/child") == std::string::npos);

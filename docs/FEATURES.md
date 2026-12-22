@@ -40,14 +40,25 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Saved commands: save the typed line (or copied text), use one, remove one | Ctrl+Shift+M; Up/Down, Enter uses, Delete removes (twice), 1-9 use that one, Esc closes | Right-click → Saved commands; click a row, Remove at its right, right-click closes | L3 → Saved commands; D-pad, Cross uses, Square removes (twice), Circle closes |
 | QR code of the SSH address, for a phone | Shown in Settings while SSH is on | Shown in Settings | Shown in Settings |
 | QR code of any text | `qr TEXT` in the built-in shell | On-screen keyboard | On-screen keyboard |
+| Complete a command or file name (built-in shell) | Tab | Tab on the on-screen keyboard | Tab on the on-screen keyboard |
+| Search earlier lines (built-in shell) | Ctrl+R, type, Ctrl+R older, Enter runs, Esc cancels | Ctrl then r on the on-screen keyboard | Ctrl then r on the on-screen keyboard; Circle cancels |
+| Theme (app and terminal colours) | Settings: focus Theme, Enter | Theme button | Focus Theme, Cross |
 | Scroll output | Page Up/Down in the built-in shell; Shift+Page Up/Down in Linux | Wheel; Shift+wheel for pages | D-pad |
 | Mouse in programs | - | Programs that ask get the mouse; hold Shift, or use Select text, to select | - |
 | Stop Linux, Grow storage, Remove an environment, Delete disk or backup (confirm) | Press again within 5 s | Click again | Cross again |
 | Close Settings | Esc or focus Back, Enter | Back or right-click | Circle |
 | About (credits, version, disclaimer) | F1 in Settings, or focus About PS5Term; Esc back | About PS5Term; Back or right-click | Focus About PS5Term, Cross; Circle back |
 
-Tab and Shift+Tab are terminal input in Linux when no app dialog/menu is open (the
-built-in shell has no completion). Settings focus follows the screen top to bottom. App
+Tab and Shift+Tab are terminal input in Linux when no app dialog/menu is open. In the
+built-in shell Tab completes: the first word to a command, any other word (or one with a
+slash) to a file or folder name in the shell's directory; when several fit and nothing more
+can be added, they are listed. Names with characters outside printable ASCII are not offered,
+because the input line cannot hold them. Ctrl+R searches earlier lines: type part of one,
+Ctrl+R again for an older match, Enter runs it, an arrow key keeps it to edit, Esc or Ctrl+G
+goes back to what was being typed. With a controller, use Ctrl then r on the on-screen
+keyboard; Circle cancels. The first tab's earlier lines (32) and the built-in shell's folder
+are kept in `/data/ps5term/private` and come back at the next launch; Linux cannot read
+that folder. Settings focus follows the screen top to bottom. App
 menus own input while open; Esc returns to the terminal. Password entry does
 not send typed secrets to the terminal or diagnostics. Clipboard is app-local.
 
@@ -61,7 +72,8 @@ The experimental Linux subsystem starts from Settings → Start Linux or from a 
 SSH login. Stop Linux returns to the native console, after flushing and remounting its
 disks. `/mnt/data` persists; root-system changes are discarded. `/mnt/ps5` shows the PS5's
 `/data` by default, or everything the app can see if `/` is chosen in Settings.
-Outbound IPv4 works through the app, and nothing can connect in. See
+Outbound IPv4 works through the app, and nothing can connect in unless the owner opens a
+port with `linux-port` in the built-in shell. See
 [subsystem controls and limitations](SUBSYSTEM.md). Native jails and hardware
 virtualization are research directions.
 

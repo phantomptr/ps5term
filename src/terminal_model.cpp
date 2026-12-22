@@ -425,6 +425,18 @@ void TerminalModel::set_default_colors(Rgb fg, Rgb bg) noexcept
     vterm_screen_set_default_colors(impl_->screen, &vfg, &vbg);
     impl_->mark_all();
 }
+void TerminalModel::set_palette(const unsigned char colors[16][3]) noexcept
+{
+    if (!healthy())
+        return;
+    for (int index = 0; index < 16; ++index)
+    {
+        VTermColor color;
+        vterm_color_rgb(&color, colors[index][0], colors[index][1], colors[index][2]);
+        vterm_state_set_palette_color(impl_->state, index, &color);
+    }
+    impl_->mark_all();
+}
 std::size_t TerminalModel::take_output(std::span<char> bytes) noexcept
 {
     if (!impl_ || bytes.empty())

@@ -3,6 +3,7 @@
 #include "../builtin_shell.hpp"
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 namespace term::ssh
 {
@@ -26,6 +27,9 @@ class CommandSession
     {
         eof_ = true;
     }
+    // An exec channel's standard input is kept (up to BuiltinShell::text_limit) and handed
+    // to the command at end of input: `ssh ps5 'cat > file' < local`. A command that does
+    // not read its input never waits for it.
     // A transport's signal request. An exec channel's stdin is data, so a 0x03
     // byte there must never be mistaken for this.
     void interrupt() noexcept
@@ -72,6 +76,9 @@ class CommandSession
     unsigned escape_ = 0;
     int status_ = 0;
     int completion_override_ = -1;
+    std::unique_ptr<char[]> stdin_;
+    std::size_t stdin_size_ = 0;
+    bool stdin_truncated_ = false, stdin_given_ = false;
     void submit_line() noexcept;
 };
 } // namespace term::ssh

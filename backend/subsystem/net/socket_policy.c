@@ -25,6 +25,13 @@ int ps5_net_socket_close(int fd){
  int index=slot(fd);if(index<0){errno=EBADF;return -1;}
  current->fds[index]=current->fds[--current->count];return close(fd);
 }
+int ps5_net_accept(int fd,struct sockaddr *address,socklen_t *length){
+ if(slot(fd)<0){errno=EBADF;return -1;}
+ int accepted=accept(fd,address,length);
+ if(accepted<0)return -1;
+ if(current->count==PS5_NET_SOCKET_LIMIT){close(accepted);errno=EMFILE;return -1;}
+ current->fds[current->count++]=accepted;return accepted;
+}
 void ps5_net_socket_nonblock(int fd){
  if(slot(fd)<0)ps5_net_fail();
 #if defined(PS5TERM_NATIVE_NET)

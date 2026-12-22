@@ -44,6 +44,11 @@ class Canvas final
     bool glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color,
                unsigned style = 2) noexcept;
 
+    // A character two cells wide (Chinese, Japanese, Korean), from assets/fonts/wide.bin.
+    // False, with nothing drawn, when that font has no such character.
+    bool wide_glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color,
+                    unsigned style = 2) noexcept;
+
     // A pre-rendered translation run; returns its drawn width in pixels.
     unsigned draw_run(unsigned x, unsigned y, const term::i18n::Run &run, unsigned style,
                       Color color) noexcept;

@@ -113,9 +113,11 @@ int metadata(const char *path, struct stat &s) noexcept
         return 0;
     return ::stat(path, &s) == 0 ? 0 : mapped_error(errno);
 }
-// Any "ps5term/ssh" or "ps5term/linux" component pair, however the path reaches it: on the whole
-// console, /data also appears as /user/data. These hold the SSH password and host key, and the
-// disk this guest is running from. A guest program with network access must not reach them.
+// Any "ps5term/ssh", "ps5term/linux" or "ps5term/private" component pair, however the path
+// reaches it: on the whole console, /data also appears as /user/data. These hold the SSH
+// password and host key, the disk this guest is running from (and the list of ports opened
+// into it), and what the owner typed in the built-in shell. A guest program with network
+// access must not reach them.
 bool protected_path(std::string_view path) noexcept
 {
     std::string_view previous;
@@ -123,7 +125,7 @@ bool protected_path(std::string_view path) noexcept
     {
         const auto slash = path.find('/');
         const auto part = path.substr(0, slash);
-        if (previous == "ps5term" && (part == "ssh" || part == "linux"))
+        if (previous == "ps5term" && (part == "ssh" || part == "linux" || part == "private"))
             return true;
         previous = part;
         path = slash == path.npos ? std::string_view{} : path.substr(slash + 1);

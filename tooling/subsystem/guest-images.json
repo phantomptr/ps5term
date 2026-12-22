@@ -24,7 +24,7 @@
     "root-riscv64.bin": {
       "source": "rootfs.ext2",
       "bytes": 16777216,
-      "sha256": "c1489688283b393df1689df390efb684b2be87fba6e67ff252e0a72f45447a40"
+      "sha256": "68afbd4be164c7369fab7299b33e9eed372d8020cafe584a7cb8663d0e32f5ca"
     },
     "data-seed.ext2": {
       "source": "data-seed.ext2",
@@ -48,7 +48,8 @@
     "choice_file": "/data/ps5term/linux/host-mount",
     "hidden": [
       "ps5term/ssh",
-      "ps5term/linux"
+      "ps5term/linux",
+      "ps5term/private"
     ],
     "regular_files_only": true
   },
@@ -75,7 +76,7 @@
     "dns_proxy": "10.0.2.3",
     "upstream_dns_default": "1.1.1.1",
     "upstream_dns_override": "/data/ps5term/linux/resolver",
-    "inbound_forwarding": false,
+    "inbound_forwarding": "owner-listed ports only (/data/ps5term/linux/ports); none by default",
     "host_loopback": false,
     "ipv6": false,
     "host_verified": true,
@@ -83,7 +84,8 @@
     "firmware_tested": [
       "13.60"
     ],
-    "console_tested": "phat"
+    "console_tested": "phat",
+    "inbound_forwarding_ps5_verified": false
   },
   "expanded_storage": {
     "host_verified": true,

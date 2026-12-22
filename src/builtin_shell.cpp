@@ -507,6 +507,8 @@ bool BuiltinShell::submit(std::string_view command) noexcept
 }
 void BuiltinShell::close_resources() noexcept
 {
+    monitor_previous_.reset();
+    monitor_previous_count_ = 0;
     filename_expansion_.reset();
     disk_usage_.reset();
     directory_.close();
@@ -616,6 +618,8 @@ void BuiltinShell::finish() noexcept
             report("shell: output exceeds the 512 KiB limit; command failed\n");
         else if (failure == ENOMEM)
             report("shell: not enough memory for this command\n");
+        else if (failure == EFBIG)
+            report("shell: input exceeds the 512 KiB limit; command failed\n");
         else
         {
             char message[128];
@@ -867,10 +871,51 @@ bool BuiltinShell::expand_vars(const char *in, char *out, std::size_t cap) const
 // ---- Pipeline helpers ----
 std::string_view BuiltinShell::pipe_input() noexcept
 {
+    if (pipe_stage_ == 0 && !pipeline_.redir_in && input_ready_)
+    {
+        if (input_truncated_)
+            io_error_ = EFBIG;
+        if (input_consumed_)
+            return {};
+        input_consumed_ = true;
+        return {input_.get(), input_size_};
+    }
     if (!pipe_in_size_)
         return {};
     auto *data = pipe_in_ptr();
     return data ? std::string_view(data, pipe_in_size_) : std::string_view{};
+}
+bool BuiltinShell::wait_for_input() noexcept
+{
+    if (!input_expected_ || input_ready_ || pipe_stage_ != 0 || pipeline_.redir_in)
+        return false;
+    state_ = State::awaiting;
+    return true;
+}
+void BuiltinShell::provide_input(std::string_view bytes, bool truncated) noexcept
+{
+    if (input_ready_)
+        return;
+    input_truncated_ = truncated;
+    input_size_ = 0;
+    if (!bytes.empty())
+    {
+        input_.reset(new (std::nothrow) char[bytes.size()]);
+        if (input_)
+        {
+            std::memcpy(input_.get(), bytes.data(), bytes.size());
+            input_size_ = bytes.size();
+        }
+        else
+            input_truncated_ = true; // No memory: fail the reader rather than feed it less.
+    }
+    input_ready_ = true;
+    if (state_ == State::awaiting)
+    {
+        // The waiting command runs again, now with its input.
+        state_ = State::pending;
+        execute_command(pipeline_.stages[0].argc, pipeline_.stages[0].argv);
+    }
 }
 void BuiltinShell::advance_pipe() noexcept
 {
@@ -925,6 +970,8 @@ bool BuiltinShell::input_text(int arg, int argc, char **argv, std::string_view &
     }
     if (!has_stdin())
     {
+        if (wait_for_input())
+            return false;
         char m[96];
         std::snprintf(m, sizeof m, "%s: expected a file or piped input\n", argv[0]);
         diagnostic(m, 2);
@@ -1312,6 +1359,12 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "          ps [-f] kill [-SIG|-l] PID uptime free [-h] nproc sysinfo sysctl NAME\n"
             "  other:  echo printf sleep env export unset true false clear help\n"
             "          qr TEXT shows a QR code for a phone to scan (an address, a link)\n"
+            "          top (processes, memory and temperature, live; Ctrl+C ends it)\n"
+            "          report (the app and console facts for a compatibility report)\n"
+            "  PS5:    df [-h] [PATH] free space, temps, notify TEXT (a pop-up on the PS5's\n"
+            "          screen), games (titles this app can see: homebrew, extended storage)\n"
+            "  Linux:  linux-port [add|remove] PORT opens a PS5 port to a server in Linux\n"
+            "  keys:   Tab completes a command or file name; Ctrl+R searches earlier lines\n"
             "  programs: run PATH [ARGS] runs a PS5 ELF program in this tab (needs an ELF\n"
             "          loader on port 9021; Ctrl+C interrupts; no TTY, so the size is fixed)\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
@@ -1617,6 +1670,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         {
             if (!has_stdin())
             {
+                if (wait_for_input())
+                    return;
                 usage("cat FILE... (or piped input)");
                 return;
             }
@@ -2492,6 +2547,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         }
         if (!has_stdin())
         {
+            if (wait_for_input())
+                return;
             usage("tee [-a] FILE (with piped input)");
             return;
         }
@@ -2884,6 +2941,12 @@ void BuiltinShell::tick() noexcept
         return;
     case State::program:
         return; // The tab runs it and calls program_finished().
+    case State::awaiting:
+        return; // The owner calls provide_input() at end of input.
+    case State::monitoring:
+        if (monotonic_ms() >= monitor_next_ms_)
+            monitor_frame(monotonic_ms());
+        return;
     case State::copying:
         copy_step();
         return;

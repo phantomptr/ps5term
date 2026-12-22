@@ -1,5 +1,6 @@
 // PS5Term - controller workflow regression checks. GPL-3.0-or-later.
 #include "app.hpp"
+#include "app_style.hpp"
 #include "i18n.hpp"
 #include <cassert>
 #include <cstdio>
@@ -306,6 +307,14 @@ struct AppTest
         assert(i18n::selected() == i18n::english && i18n::current() == i18n::english);
         app.controller(0, 0);
         i18n::select(i18n::automatic); // Leave the rest of the tests in English.
+        app.controller(0x0040, 0x0040); // Theme, next on the row.
+        assert(app.settings_focus_ == 14 && app.focused(ui::theme_button));
+        const auto accent = style::cyan;
+        app.controller(0x4000, 0x4000); // Cross: the next theme, for the app and the terminal.
+        assert(style::current_theme() == 1 && style::cyan != accent);
+        app.controller(0, 0);
+        app.use_theme(0); // Leave the rest of the tests in the first theme.
+        assert(style::cyan == accent);
         app.controller(0x0040, 0x0040);
         assert(app.settings_focus_ == 9);
         assert(app.focused(ui::text_size_button));
@@ -703,6 +712,116 @@ struct AppTest
         std::system(("rm -rf '" + root + "'").c_str());
         std::puts("PASS: saved commands with controller, keyboard and mouse");
     }
+    // The input line: Tab completion and Ctrl+R history search.
+    static void editing()
+    {
+        App app;
+        app.model_.feed("\033[20h");
+        for (const char ch : std::string_view("sha"))
+            app.key(Key::character, ch);
+        app.key(Key::tab);
+        assert(app.editor_.text() == "sha256sum ");
+        app.editor_.clear();
+        for (const char ch : std::string_view("un"))
+            app.key(Key::character, ch);
+        app.key(Key::tab); // several fit and nothing can be added: they are listed
+        assert(app.editor_.text() == "un" && model_contains(app, "uname  uniq  unset"));
+        for (const char *line : {"ls -la /data", "uname -a", "ls /mnt"})
+        {
+            app.editor_.set(line);
+            app.editor_.commit();
+        }
+        app.editor_.set("dra");
+        app.key(Key::control, 'r');
+        assert(app.history_search_ && app.editor_.text() == "dra");
+        app.key(Key::character, 'l');
+        app.key(Key::character, 's');
+        assert(app.editor_.text() == "ls /mnt");
+        app.key(Key::control, 'r'); // older
+        assert(app.editor_.text() == "ls -la /data");
+        app.key(Key::control, 'r'); // nothing older: stays
+        assert(app.editor_.text() == "ls -la /data" && app.history_search_);
+        app.key(Key::backspace); // a changed query starts from the newest again
+        assert(app.editor_.text() == "ls /mnt");
+        app.key(Key::escape); // back to what was being typed
+        assert(!app.history_search_ && app.editor_.text() == "dra");
+        app.key(Key::control, 'r');
+        for (const char ch : std::string_view("una"))
+            app.key(Key::character, ch);
+        app.key(Key::left); // an editing key keeps the found line
+        assert(!app.history_search_ && app.editor_.text() == "uname -a" &&
+               app.editor_.cursor() == 7);
+        app.key(Key::control, 'r');
+        for (const char ch : std::string_view("zzz"))
+            app.key(Key::character, ch);
+        assert(app.history_search_ && app.history_match_ == 0 &&
+               app.editor_.text() == "uname -a");
+        app.key(Key::control, 'g');
+        assert(!app.history_search_ && app.editor_.text() == "uname -a");
+        // Controller alone: Ctrl then r on the on-screen keyboard, type, Circle cancels.
+        app.editor_.clear();
+        app.controller(0x1000, 0x1000);
+        app.type_key(50); // Ctrl
+        app.type_key(15); // r
+        assert(app.history_search_);
+        app.type_key(17); // y: no earlier line has it
+        assert(app.history_match_ == 0);
+        app.controller(0x8000, 0x8000); // Square removes it from the query
+        app.type_key(14);               // e
+        assert(app.editor_.text() == "uname -a");
+        app.controller(0x2000, 0x2000); // Circle closes the keyboard first
+        app.controller(0x2000, 0x2000);
+        assert(!app.history_search_ && app.editor_.text().empty());
+        std::puts("PASS: Tab completion and history search on the input line");
+    }
+    // The next launch starts with the earlier lines and in the shell's last folder.
+    static void session()
+    {
+        char pattern[] = "/tmp/ps5term-app-session-XXXXXX";
+        const std::string root = mkdtemp(pattern), directory = root + "/private";
+        {
+            App app;
+            app.session_directory_ = directory.c_str();
+            app.load_session(); // nothing saved yet
+            assert(app.editor_.history_count() == 0 && app.connection_.shell_directory() == "/data");
+            for (const char *line : {"ls -la", "uname -a"})
+            {
+                app.editor_.set(line);
+                app.editor_.commit();
+            }
+            app.save_history();
+            app.now_ = 10000000;
+            app.tick_session(); // still /data: nothing to write
+            assert(access((directory + "/directory").c_str(), F_OK) != 0);
+            assert(app.connection_.restore_shell_directory(root.c_str()));
+            app.now_ += 3000000;
+            app.tick_session();
+            assert(access((directory + "/directory").c_str(), F_OK) == 0);
+        }
+        {
+            App app;
+            app.session_directory_ = directory.c_str();
+            app.editor_.set("typing");
+            app.load_session();
+            assert(app.editor_.history_count() == 2 && app.editor_.history_at(1) == "uname -a");
+            assert(app.editor_.text() == "typing"); // loading never touches the input line
+            assert(app.connection_.shell_directory() == root);
+            app.key(Key::up);
+            assert(app.editor_.text() == "uname -a");
+        }
+        {
+            // The saved folder is gone: the shell starts in /data as always.
+            std::system(("rm -rf '" + root + "/private/directory' && echo /definitely/not/here > '" +
+                         root + "/private/directory'")
+                            .c_str());
+            App app;
+            app.session_directory_ = directory.c_str();
+            app.load_session();
+            assert(app.connection_.shell_directory() == "/data" && app.editor_.history_count() == 2);
+        }
+        std::system(("rm -rf '" + root + "'").c_str());
+        std::puts("PASS: earlier lines and the shell's folder carry to the next launch");
+    }
     static void mouse()
     {
         App app;
@@ -827,6 +946,8 @@ int main()
 {
     term::AppTest::run();
     term::AppTest::saved_commands();
+    term::AppTest::editing();
+    term::AppTest::session();
     std::puts(
         "PASS: controller typing, shift/delete, safe cancel, Settings/back, offline interrupt");
 }

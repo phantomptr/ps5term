@@ -223,3 +223,9 @@ under the SIL Open Font License 1.1. Vietnamese uses JetBrains Mono. The fonts a
 `tools/fetch-ui-fonts.py` from google/fonts at the commit and SHA-256 recorded in
 `third_party/noto/SOURCE.json` and are not distributed; the app ships only the rendered text in
 `assets/i18n/*.runs`. Each family's license is in `third_party/noto/`.
+
+The terminal's wide glyphs for Chinese, Japanese and Korean text (`assets/fonts/wide.bin`,
+made by `tools/generate-wide-font.py`) are 20x20 grayscale drawings of Noto Sans SC (Han),
+Noto Sans JP (kana), Noto Sans KR (Hangul) and Noto Sans TC (bopomofo) under the same SIL
+Open Font License 1.1. The app ships those drawings, not the font files; the license text
+ships with the app in `assets/licenses/fonts/NotoSansCJK-OFL.txt`.

@@ -221,6 +221,10 @@ case "$command" in
   manifest "$name"
   [ -f "$ROOT/$MARKER" ] || fail "$TITLE is not installed (ps5term-env install $name)"
   bind_mounts "$ROOT"
+  # `ps5` (PS5 commands for scripts) inside the environment too, kept current.
+  if [ -x /usr/bin/ps5 ] && ! cmp -s /usr/bin/ps5 "$ROOT/usr/local/bin/ps5" 2>/dev/null; then
+   mkdir -p "$ROOT/usr/local/bin" && cp /usr/bin/ps5 "$ROOT/usr/local/bin/ps5" || true
+  fi
   set -- env -i HOME=/root USER=root LOGNAME=root TERM="${TERM:-xterm-256color}" \
    LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
    PS5TERM_ENV="$name" "$@"

@@ -1,5 +1,6 @@
 // PS5Term - GPL-3.0-or-later.
 #include "connection.hpp"
+#include <sys/stat.h>
 #include "i18n.hpp"
 #include "network.hpp"
 #include <cerrno>
@@ -67,6 +68,16 @@ void Connection::reconnect() noexcept
     transport_.reset();
     state_ = State::idle;
     status_ = N_("Starting shell");
+}
+bool Connection::restore_shell_directory(const char *directory) noexcept
+{
+    struct stat info;
+    if (builtin_.busy() || !directory || directory[0] != '/' || ::stat(directory, &info) != 0 ||
+        !S_ISDIR(info.st_mode))
+        return false;
+    builtin_.reset(directory);
+    builtin_.enable_programs(true);
+    return true;
 }
 bool Connection::submit(std::string_view command) noexcept
 {

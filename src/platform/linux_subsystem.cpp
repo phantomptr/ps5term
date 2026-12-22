@@ -209,6 +209,7 @@ void LinuxSubsystem::free_images() noexcept
 #if defined(PS5TERM_LINUX_NETWORK)
     ps5_linux_nat_destroy(network_);
     network_ = nullptr;
+    port_count_ = ports_listening_ = 0;
 #endif
     ps5_guest_buffer_free(bios_, bios_size_);
     bios_ = nullptr;
@@ -391,7 +392,27 @@ bool LinuxSubsystem::start(unsigned cols, unsigned rows) noexcept
     config.dns_ipv4 = read_resolver(data_directory_, resolver_text_);
     config.dns_port = 53;
     config.fail_after = SIZE_MAX; // Guest cannot reach this app's own loopback services.
+    // Nothing connects in to Linux except through ports the owner listed (linux-port).
+    port_count_ = ports_listening_ = 0;
+    {
+        char ports_path[256];
+        const int n = std::snprintf(ports_path, sizeof ports_path, "%s/ports", data_directory_);
+        if (n > 0 && static_cast<std::size_t>(n) < sizeof ports_path)
+        {
+            LinuxPorts list(data_directory_, ports_path);
+            list.load();
+            for (std::size_t i = 0; i < list.count(); ++i)
+            {
+                ports_[i] = list.at(i);
+                config.forwards[i].host_port = ports_[i].host;
+                config.forwards[i].guest_port = ports_[i].guest;
+                config.forwards[i].udp = ports_[i].udp;
+            }
+            port_count_ = config.forward_count = static_cast<unsigned>(list.count());
+        }
+    }
     network_ = ps5_linux_nat_create(&config);
+    ports_listening_ = ps5_linux_nat_forwards(network_) & ((1u << port_count_) - 1u);
     // A network setup failure leaves a usable offline Linux environment.
     if (network_)
         images.network = ps5_linux_nat_device(network_);

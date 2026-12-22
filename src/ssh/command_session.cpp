@@ -1,6 +1,8 @@
 // PS5Term - GPL-3.0-or-later.
 #include "command_session.hpp"
 #include <algorithm>
+#include <cstring>
+#include <new>
 namespace term::ssh
 {
 template <std::size_t Capacity>
@@ -35,6 +37,8 @@ CommandSession::CommandSession(SessionMode mode, std::string_view command,
                                std::string_view directory) noexcept
     : mode_(mode), shell_(directory, mode == SessionMode::shell)
 {
+    if (mode == SessionMode::exec)
+        shell_.expect_input();
     running_ = shell_.submit(mode == SessionMode::exec ? command : std::string_view{});
     if (!running_)
     {
@@ -47,9 +51,28 @@ std::size_t CommandSession::write(std::string_view bytes) noexcept
 {
     if (ending_)
         return 0;
-    // No command here reads exec stdin. Discard it rather than stall the transport.
+    // Exec stdin is data for the command (never keys): keep it for end of input. Past the
+    // limit it is dropped, and the command that reads it fails instead of seeing a part.
     if (mode_ != SessionMode::shell)
+    {
+        if (eof_ || stdin_given_)
+            return bytes.size();
+        if (!stdin_ && !stdin_truncated_)
+        {
+            stdin_.reset(new (std::nothrow) char[BuiltinShell::text_limit]);
+            stdin_truncated_ = !stdin_;
+        }
+        const auto room = stdin_ ? BuiltinShell::text_limit - stdin_size_ : 0;
+        const auto count = std::min(bytes.size(), room);
+        if (count)
+        {
+            std::memcpy(stdin_.get() + stdin_size_, bytes.data(), count);
+            stdin_size_ += count;
+        }
+        if (count < bytes.size())
+            stdin_truncated_ = true;
         return bytes.size();
+    }
     // Ctrl-C must work while a command runs, the queue is full, or after stdin EOF.
     std::size_t consumed = 0;
     if (const auto last = bytes.rfind('\x03'); last != bytes.npos)
@@ -140,6 +163,12 @@ void CommandSession::tick() noexcept
             running_ = shell_.submit("");
         if (output_.space() < 4100 || errors_.space() < 512)
             return;
+    }
+    if (mode_ == SessionMode::exec && eof_ && !stdin_given_)
+    {
+        stdin_given_ = true;
+        shell_.provide_input({stdin_.get(), stdin_size_}, stdin_truncated_);
+        stdin_.reset();
     }
     if (running_)
     {

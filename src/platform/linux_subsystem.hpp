@@ -1,5 +1,6 @@
 // PS5Term - GPL-3.0-or-later. Linux guest via TinyEMU RISC-V emulation.
 #pragma once
+#include "../linux_ports.hpp"
 #include <array>
 #include <cerrno>
 #include "guest_agent.hpp"
@@ -64,6 +65,23 @@ class LinuxSubsystem
         return true;
 #else
         return false;
+#endif
+    }
+    // The ports the owner opened into Linux, as read when it started; bit i of `listening`
+    // says whether out[i] is open (a port in use elsewhere on the PS5 is not).
+    unsigned open_ports(LinuxPort *out, unsigned capacity, unsigned &listening) const noexcept
+    {
+        listening = 0;
+#if defined(PS5TERM_LINUX_SUBSYSTEM) && defined(PS5TERM_LINUX_NETWORK)
+        unsigned count = 0;
+        for (; count < port_count_ && count < capacity; ++count)
+            out[count] = ports_[count];
+        listening = ports_listening_;
+        return count;
+#else
+        (void)out;
+        (void)capacity;
+        return 0;
 #endif
     }
     static constexpr bool network_available() noexcept
@@ -227,6 +245,8 @@ class LinuxSubsystem
     // Same join-before-free lifetime as the images and data disk.
     Ps5LinuxNat *network_ = nullptr;
     std::array<char, 16> resolver_text_{};
+    std::array<LinuxPort, LinuxPorts::limit> ports_{};
+    unsigned port_count_ = 0, ports_listening_ = 0;
 #endif
     [[maybe_unused]] const char *data_root_;
     [[maybe_unused]] const char *console_root_;

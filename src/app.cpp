@@ -60,7 +60,8 @@ void App::welcome() noexcept
     speed_ = ui::load_speed(speed_file);
     log_.open("/data/ps5term/mouse.debug", "/data/ps5term/mouse.log");
     log_.line("start speed=%u%%", ui::speeds[speed_]);
-    model().set_default_colors({212, 224, 237}, {0, 0, 0});
+    use_theme(settings_.theme());
+    load_session();
     model().feed("\033[20h"); // LNM: LF also does CR
     model().feed("PS5Term\n");
     model().feed(
@@ -93,6 +94,8 @@ void App::submit() noexcept
     model().feed(editor().text());
     model().feed("\n");
     editor().commit();
+    if (!active_tab_)
+        save_history(); // The first tab's lines are there again after a restart.
     scroll_ = 0;
 }
 void App::key(Key k, char ch) noexcept
@@ -162,7 +165,8 @@ void App::key(Key k, char ch) noexcept
             ui::SettingsButton::toggle_linux,   ui::SettingsButton::toggle_host_mount,
             ui::SettingsButton::expand_storage, ui::SettingsButton::text_size,
             ui::SettingsButton::environments,   ui::SettingsButton::back,
-            ui::SettingsButton::about,          ui::SettingsButton::language};
+            ui::SettingsButton::about,          ui::SettingsButton::language,
+            ui::SettingsButton::theme};
         if (k == Key::tab || k == Key::down || k == Key::backtab || k == Key::up)
         {
             move_settings_focus((k == Key::backtab || k == Key::up) ? -1 : 1);
@@ -417,10 +421,15 @@ void App::key(Key k, char ch) noexcept
         }
         return;
     }
+    if (history_search_ && history_search_key(k, ch))
+        return;
     if (k == Key::control)
     {
         switch (ch)
         {
+        case 'r':
+            begin_history_search();
+            break;
         case 'c':
             this->key(Key::interrupt);
             break;
@@ -451,6 +460,8 @@ void App::key(Key k, char ch) noexcept
     switch (k)
     {
     case Key::tab:
+        complete_line();
+        break;
     case Key::backtab:
     case Key::menu:
     case Key::toggle_keyboard:
@@ -547,6 +558,17 @@ void App::key(Key k, char ch) noexcept
 void App::tick(std::uint64_t now) noexcept
 {
     now_ = now;
+    if (connection_.guest_agent().alive())
+    {
+        bridge_active_ = true;
+        bridge_.tick(now);
+    }
+    else if (bridge_active_)
+    {
+        bridge_active_ = false;
+        bridge_.stop();
+    }
+    tick_session();
     const auto primary_before = model_.history_end();
     connection_.tick(model_, now);
     if (active_tab_ && primary_scroll_ && model_.history_end() > primary_before)
@@ -659,6 +681,27 @@ void App::cycle_language() noexcept
     const unsigned next = (i18n::selected() + 1) % i18n::count();
     (void)settings_.set_language(next);
     i18n::select(next, i18n::system_language());
+}
+void App::theme_model(TerminalModel &m) noexcept
+{
+    const auto &colors = terminal_colors();
+    m.set_default_colors({colors.foreground[0], colors.foreground[1], colors.foreground[2]},
+                         {0, 0, 0});
+    m.set_palette(colors.ansi);
+}
+void App::use_theme(unsigned theme) noexcept
+{
+    apply_theme(theme);
+    theme_model(model_);
+    for (auto &tab : tabs_)
+        if (tab)
+            theme_model(tab->model);
+}
+void App::cycle_theme() noexcept
+{
+    const unsigned next = (current_theme() + 1) % theme_count;
+    (void)settings_.set_theme(next);
+    use_theme(next);
 }
 void App::cycle_text_size() noexcept
 {
@@ -905,15 +948,17 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
             keyboard_ = false;
         else if (held & 0x0100)
             key(Key::interrupt);
+        else if (history_search_)
+            end_history_search(false);
         else
             editor().clear();
     } // Circle: back/cancel, with L2 as the deliberate interrupt modifier.
     if (p & 0x8000)
-        editor().backspace(); // Square
+        key(Key::backspace); // Square
     if (p & 0x0400)
-        editor().history(-1); // L1
+        key(Key::up); // L1: earlier line
     if (p & 0x0800)
-        editor().history(1); // R1
+        key(Key::down); // R1: later line
     if (p & 0x0004)
         shift_ = !shift_; // R3
     if (p & 0x0200)
@@ -970,7 +1015,7 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     c.text(72, 64, ">_", 3, cyan);
     c.text(160, 66, "PS5Term", 3, text);
     c.text(160, 102, tr("Your console. Your tools."), 1, muted);
-    c.circle(1448, 80, 5, active_connection().connected() ? cyan : rgb(238, 205, 128));
+    c.circle(1448, 80, 5, active_connection().connected() ? cyan : amber);
     c.text(1468, 72,
            active_connection().connected() ? tr("LOCAL / CONNECTED")
            : active_connection().failed()  ? tr("LOCAL / OFFLINE")
@@ -1079,6 +1124,16 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
         c.rectangle(64, 850, 1792, 76, edge);
         c.rectangle(66, 852, 1788, 72, bg);
         c.text(88, 878, ">", 2, cyan);
+        if (history_search_)
+        {
+            // The query in the status line below; the match (or the draft) in the input line.
+            char label[160];
+            i18n::format(label, sizeof label,
+                         history_match_ || !history_query_size_ ? trc("Search earlier lines: %s")
+                                                                : trc("No earlier line has: %s"),
+                         history_query_.data());
+            c.text(128, 856, label, 1, history_match_ || !history_query_size_ ? cyan : amber);
+        }
         constexpr auto input_window = text_metrics::input_columns - text_metrics::input_margin;
         std::size_t offset =
             editor().cursor() > input_window ? editor().cursor() - input_window : 0;
@@ -1100,7 +1155,7 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
         c.text(
             84, 951,
             tr("Click Reconnect again to restart Linux. Unsaved files outside /mnt/data are lost."),
-            1, rgb(238, 205, 128));
+            1, amber);
     else
         c.text(84, 951, tr(active_connection().status()), 1,
                active_connection().connected() ? cyan : muted);
@@ -1193,7 +1248,8 @@ void App::draw_output(ps5::demo::Canvas &c, unsigned index) noexcept
                 fg = rgb(std::min(255u, static_cast<unsigned>(fg_rgb.red) + 40),
                          std::min(255u, static_cast<unsigned>(fg_rgb.green) + 40),
                          std::min(255u, static_cast<unsigned>(fg_rgb.blue) + 40));
-            if (cp >= 0x20 && cp <= 0x10ffff && cp != 0x7f && cell.width > 0 && !cell.conceal)
+            if (cp >= 0x20 && cp <= 0x10ffff && cp != 0x7f && cell.width > 0 && !cell.conceal &&
+                !(cell.width == 2 && c.wide_glyph(x, y, cp, fg, text_style_)))
                 c.glyph(x, y, cp, fg, text_style_);
             const auto span = text_metrics::advance(text_style_) * (cell.width ? cell.width : 1);
             if (cell.underline && !cell.conceal)
@@ -1483,7 +1539,7 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
            : linux && link_failure[0] ? link_failure
            : linux                    ? tr(connection_.status())
                                       : tr("Linux stopped. Disk backup: linux/data.ext2.backup"),
-           2, armed ? rgb(238, 205, 128) : muted);
+           2, armed ? amber : muted);
     // Mouse pointer speed (D-pad / arrow keys, or click - and +).
     c.rectangle(64, 864, 1792, 56, surface);
     label_button(c, ui::text_size_button,
@@ -1503,6 +1559,13 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                           current.data());
         i18n::format(language, sizeof language, trc("Language: %s"), choice);
         label_button(c, ui::language_button, language, 1, cyan);
+        char theme[64];
+        const auto name = tr(theme_name(current_theme()));
+        char name_text[48];
+        std::snprintf(name_text, sizeof name_text, "%.*s", static_cast<int>(name.size()),
+                      name.data());
+        i18n::format(theme, sizeof theme, trc("Theme: %s"), name_text);
+        label_button(c, ui::theme_button, theme, 1, cyan);
     }
     c.text(96, 882, tr("MOUSE SPEED"), 2, text);
     c.text(
@@ -2169,6 +2232,9 @@ void App::settings_action(ui::SettingsButton button) noexcept
     case ui::SettingsButton::text_size:
         cycle_text_size();
         break;
+    case ui::SettingsButton::theme:
+        cycle_theme();
+        break;
     case ui::SettingsButton::toggle_linux:
         // Stopping ends every Linux shell and SSH linux@ session: ask once more.
         if (connection_.environment() == Connection::Environment::linux_guest && !confirmed(button))
@@ -2569,7 +2635,7 @@ void App::type_key(std::size_t index) noexcept
         else if (active_connection().native())
             model().text(static_cast<unsigned char>(character));
         else
-            editor().insert({&character, 1});
+            key(Key::character, character); // The line editor, or a history search.
         osk_modifiers_ = 0;
         return;
     }
@@ -2680,7 +2746,8 @@ bool App::focused(const ui::Rect &r) const noexcept
            (settings_focus_ == 10 && same(ui::environments_button)) ||
            (settings_focus_ == 11 && same(ui::help_back)) ||
            (settings_focus_ == 12 && same(ui::help_about)) ||
-           (settings_focus_ == 13 && same(ui::language_button));
+           (settings_focus_ == 13 && same(ui::language_button)) ||
+           (settings_focus_ == 14 && same(ui::theme_button));
 }
 void App::label_button(ps5::demo::Canvas &c, const ui::Rect &r, std::string_view label,
                        unsigned scale, ps5::demo::Color color) noexcept
@@ -3148,7 +3215,7 @@ bool App::new_tab() noexcept
             tab_notice_ = trc("Cannot allocate a terminal tab");
             return false;
         }
-        tab->model.set_default_colors({212, 224, 237}, {0, 0, 0});
+        theme_model(tab->model);
         tabs_[i] = std::move(tab);
         switch_tab(i + 1);
         tab_notice_ =
@@ -3206,7 +3273,7 @@ bool App::confirmed(ui::SettingsButton button) noexcept
 }
 void App::move_settings_focus(int direction) noexcept
 {
-    static constexpr unsigned order[] = {0, 3, 6, 7, 10, 13, 9, 4, 5, 1, 2, 11, 12};
+    static constexpr unsigned order[] = {0, 3, 6, 7, 10, 13, 14, 9, 4, 5, 1, 2, 11, 12};
     constexpr unsigned count = sizeof order / sizeof *order;
     unsigned at = 0;
     while (at < count && order[at] != settings_focus_)
@@ -3524,7 +3591,7 @@ bool App::open_environment_tab(LinuxEnvironment environment) noexcept
             environment_say(tab_notice_, true);
             return false;
         }
-        tab->model.set_default_colors({212, 224, 237}, {0, 0, 0});
+        theme_model(tab->model);
         tabs_[i] = std::move(tab);
         switch_tab(i + 1);
         tab_notice_ = trc("exit leaves the environment; Reconnect opens it again");
@@ -3963,9 +4030,44 @@ void App::draw_environments(ps5::demo::Canvas &c) noexcept
     const bool armed = environment_armed_ != EnvButton::none && now_ < environment_armed_until_;
     if (environment_message_[0])
         c.text(84, 900, environment_message_.data(), 2,
-               armed                  ? rgb(238, 205, 128)
+               armed                  ? amber
                : environment_problem_ ? palette[1]
                                       : cyan);
+    if (platform::LinuxSubsystem::network_available())
+    {
+        // Ports opened into Linux: the list is the owner's, changed with linux-port.
+        LinuxPort ports[LinuxPorts::limit];
+        unsigned listening = 0;
+        const unsigned count = connection_.linux_open_ports(ports, LinuxPorts::limit, listening);
+        char open[120] = "", refused[120] = "";
+        for (unsigned i = 0; i < count; ++i)
+        {
+            char *list = (listening >> i) & 1U ? open : refused;
+            const auto used = std::strlen(list);
+            if (ports[i].host == ports[i].guest)
+                std::snprintf(list + used, 120 - used, "%s%s%u", used ? ", " : "",
+                              ports[i].udp ? "udp " : "", ports[i].host);
+            else
+                std::snprintf(list + used, 120 - used, "%s%s%u>%u", used ? ", " : "",
+                              ports[i].udp ? "udp " : "", ports[i].host, ports[i].guest);
+        }
+        if (refused[0])
+        {
+            i18n::format(line, sizeof line, trc("Ports not opened (in use on the PS5): %s"),
+                         refused);
+            c.text(84, 936, line, 2, amber);
+        }
+        else if (open[0])
+        {
+            i18n::format(line, sizeof line, trc("Ports open into Linux: %s"), open);
+            c.text(84, 936, line, 2, cyan);
+        }
+        else
+            c.text(84, 940,
+                   tr("To reach a server in Linux from your network, open a port: linux-port add "
+                      "8080 in the built-in shell."),
+                   1, muted);
+    }
     label_button(
         c, ui::help_back,
         pick(tr("Back to Settings (Esc)"), tr("Back to Settings"), tr("Back to Settings (Circle)")),

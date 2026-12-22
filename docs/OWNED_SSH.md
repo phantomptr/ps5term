@@ -42,8 +42,11 @@ with independent directories, streams, PTY dimensions, EOF and exit status.
 OpenSSH ControlMaster can run commands alongside an existing shell. Linux commands may
 be up to 16 KiB and run on a real terminal when the client asks for one (`ssh -t`);
 native commands are limited to 512 bytes, except Warp's SSH setup command, which opens
-the interactive PS5 shell. Native commands do not read input sent over SSH (for example
-`ssh ps5term@ps5 'cat > f' < file`); use SFTP or the `linux` login for that. Closed channel
+the interactive PS5 shell. A native command reads input sent over SSH (for example
+`ssh ps5term@ps5 'cat > f' < file`): the input is kept, up to 512 KiB, and given to the first
+command that reads it once the client ends it; more than that fails the command, and
+SFTP or the `linux` login carry larger files. A command that reads nothing never waits
+for input. Closed channel
 slots can be reused. SFTP needs an exclusive connection and cannot follow shell/exec
 or share a transport with another channel. Forwarding stays disabled.
 

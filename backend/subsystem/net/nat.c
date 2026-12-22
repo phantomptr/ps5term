@@ -20,6 +20,7 @@ struct Ps5LinuxNat {
  uint8_t frames[QUEUE][PS5_LINUX_ETHERNET_FRAME];size_t sizes[QUEUE];
  struct pollfd fds[SOCKETS];unsigned nfds;
  struct Timer timers[8];
+ unsigned forwards;
 };
 static int64_t clock_ns(void *opaque){(void)opaque;struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t)!=0)ps5_net_fail();return (int64_t)t.tv_sec*1000000000+t.tv_nsec;}
 static slirp_ssize_t receive_packet(const void *data,size_t size,void *opaque){
@@ -79,9 +80,16 @@ static void create_operation(void *opaque){
  SlirpCb cb={0};cb.send_packet=receive_packet;cb.guest_error=error;cb.clock_get_ns=clock_ns;cb.timer_new=timer_new;cb.timer_free=timer_free;cb.timer_mod=timer_mod;cb.notify=notify;cb.register_poll_socket=registered;cb.unregister_poll_socket=unregistered;
  s->callbacks=cb;s->slirp=slirp_new(&config,&s->callbacks,s);
  if(!s->slirp)ps5_net_fail();
+ /* The owner's opened ports. A refused one (in use, not permitted) is left out; the rest
+  * and the outbound network still work. */
+ struct in_addr any={0},guest={0};
+ for(unsigned i=0;i<s->config.forward_count;i++)
+  if(slirp_add_hostfwd(s->slirp,s->config.forwards[i].udp!=0,any,s->config.forwards[i].host_port,guest,s->config.forwards[i].guest_port)==0)
+   s->forwards|=1u<<i;
 }
 Ps5LinuxNat *ps5_linux_nat_create(const Ps5LinuxNatConfig *config){
- if(!config || !config->dns_ipv4 || !config->dns_port || config->memory_limit>4*1024*1024)return NULL;
+ if(!config || !config->dns_ipv4 || !config->dns_port || config->memory_limit>4*1024*1024 || config->forward_count>8)return NULL;
+ for(unsigned i=0;i<config->forward_count;i++)if(!config->forwards[i].host_port || !config->forwards[i].guest_port)return NULL;
  Ps5LinuxNat *s=calloc(1,sizeof(*s));if(!s)return NULL;s->config=*config;
  s->sockets.resolver.s_addr=config->dns_ipv4;s->sockets.resolver_port=htons(config->dns_port);
  s->resources=ps5_net_resources_create(config->memory_limit?config->memory_limit:4*1024*1024,8192);
@@ -99,4 +107,5 @@ void ps5_linux_nat_destroy(Ps5LinuxNat *s){
 }
 size_t ps5_linux_nat_memory(const Ps5LinuxNat *s){return s?ps5_net_bytes(s->resources):0;}
 size_t ps5_linux_nat_sockets(const Ps5LinuxNat *s){return s?s->sockets.count:0;}
+unsigned ps5_linux_nat_forwards(const Ps5LinuxNat *s){return s?s->forwards:0;}
 void ps5_linux_nat_fail_after(Ps5LinuxNat *s,size_t count){if(s)ps5_net_fail_after(s->resources,count);}

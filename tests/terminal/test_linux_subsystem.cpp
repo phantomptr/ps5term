@@ -12,12 +12,14 @@ struct Ps5LinuxNat
 static int network_live, network_state = 1;
 static bool fail_network;
 static uint32_t network_dns;
+static Ps5LinuxNatConfig network_config;
 extern "C"
 {
     Ps5LinuxNat *ps5_linux_nat_create(const Ps5LinuxNatConfig *c)
     {
         assert(c && c->dns_port == 53 && !c->allow_host_loopback && c->fail_after == SIZE_MAX);
         network_dns = c->dns_ipv4;
+        network_config = *c;
         if (fail_network)
             return nullptr;
         ++network_live;
@@ -28,6 +30,10 @@ extern "C"
         Ps5LinuxNetwork d{};
         d.context = n;
         return d;
+    }
+    unsigned ps5_linux_nat_forwards(const Ps5LinuxNat *n)
+    {
+        return n ? 1u : 0u; // only the first listed port "binds" in this stand-in
     }
     void ps5_linux_nat_destroy(Ps5LinuxNat *n)
     {
@@ -293,6 +299,25 @@ int main()
         assert(vm.start(80, 24) && network_dns == htonl(0x01010101));
         assert(vm.stop());
         unlink(resolver.c_str());
+        // Ports opened into Linux come from the owner's list beside the data volume; none
+        // by default, and the list is read again at each start.
+        {
+            term::LinuxPort ports[8];
+            unsigned listening = 7;
+            assert(vm.start(80, 24) && network_config.forward_count == 0);
+            assert(vm.open_ports(ports, 8, listening) == 0 && listening == 0);
+            assert(vm.stop());
+            const std::string list = data_directory + "/ports";
+            std::ofstream(list) << "tcp 8080 80\nudp 5353 53\nbad line\n";
+            assert(vm.start(80, 24) && network_config.forward_count == 2);
+            assert(network_config.forwards[0].host_port == 8080 &&
+                   network_config.forwards[0].guest_port == 80 && !network_config.forwards[0].udp);
+            assert(network_config.forwards[1].host_port == 5353 && network_config.forwards[1].udp);
+            assert(vm.open_ports(ports, 8, listening) == 2 && listening == 1 &&
+                   ports[1].guest == 53);
+            assert(vm.stop() && vm.open_ports(ports, 8, listening) == 0);
+            unlink(list.c_str());
+        }
 #endif
 #endif
         kernel[56] = 0;

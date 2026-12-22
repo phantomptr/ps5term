@@ -83,18 +83,58 @@ and native app overhead. One owned worker runs one guest; stopping joins it befo
 freeing its borrowed images. The native memory adapter uses page-rounded,
 read/write flexible mappings, without executable memory or privilege changes.
 
+## PS5 commands from Linux: `ps5`
+
+Scripts in Linux can ask the PS5 for a few things through the `ps5` command (also inside
+Alpine and Ubuntu):
+
+```sh
+ps5 notify "backup done"   # a pop-up on the PS5's screen
+ps5 temps                  # CPU and SoC temperature
+ps5 df -h                  # free space on the PS5's drives
+ps5 games                  # titles the app can see
+ps5 sysinfo; ps5 uptime; ps5 free -h
+```
+
+The exit status is the command's own. There is no network path from Linux into the PS5, so
+the request travels through the shared folder: `ps5` writes a small file under
+`/mnt/ps5` (in `/data/ps5term/bridge` on the PS5) and the app answers it within a quarter of
+a second. Only the commands above are answered, never the whole built-in shell, so Linux
+cannot reach files that the **PS5 files in /mnt/ps5** choice keeps from it. It needs the
+shared folder, and PS5Term running.
+
 ## Network
 
 `eth0` gets `10.0.2.15` by DHCP at boot, through an in-app NAT built on libslirp. DNS
 and outbound IPv4 TCP and UDP work, including HTTPS, with the time and certificates set
-up for you. Nothing can connect in to the guest, and it cannot reach the app's own
-loopback services. It can reach your LAN and the console's LAN address like any other
+up for you. Nothing can connect in to the guest unless you open a port (below), and it
+cannot reach the app's own loopback services. It can reach your LAN and the console's LAN address like any other
 device. There is no IPv6 yet. `ping` only answers for the gateway `10.0.2.2`, so test
 connectivity with `curl -I https://example.com`.
 
 DNS goes to 1.1.1.1. If your network blocks that, write a resolver's IPv4 address to
 `/data/ps5term/linux/resolver` and restart Linux. If the network backend fails, Settings
 says so and Linux keeps running offline.
+
+### Opening a port to a server in Linux
+
+To reach a server that runs in Linux (a web server, `sshd`, a game server) from your
+network, open a port in the built-in PS5 shell, also over `ssh ps5term@`:
+
+```sh
+linux-port add 8080          # PS5 port 8080 -> Linux port 8080 (TCP)
+linux-port add 2200 22       # PS5 port 2200 -> Linux port 22
+linux-port add udp 5353 53   # UDP
+linux-port                   # the list
+linux-port remove 8080
+```
+
+The list is read when Linux starts, so stop and start Linux after a change. Up to eight
+ports. PS5 ports below 1024 and PS5Term's own 2222 cannot be used. A port that something
+else on the PS5 already uses is skipped; the Linux environments screen says which. An open
+port is reachable by every device on your network, with whatever protection the server in
+Linux has: PS5Term adds none. The list is in `/data/ps5term/linux/ports`, which Linux
+cannot see or change, so a program in Linux cannot open ports on its own.
 
 ## PS5 files
 
@@ -123,11 +163,13 @@ beyond that. The data volume at `/mnt/data` remains a separate emulated disk.
 
 What it does not do:
 
-- **Two folders stay hidden in both modes:** `ps5term/ssh` and `ps5term/linux`, wherever they
-  appear, such as `/user/data/ps5term/ssh`. They hold your SSH password and host key, and the disk
-  Linux is running from. Programs in Linux can reach the Internet, so they cannot read these.
-  Any folder named `ps5term` cannot be renamed, deleted or replaced from Linux either, since
-  that would move them out of view. Change them with the `ps5term` login instead.
+- **Three folders stay hidden in both modes:** `ps5term/ssh`, `ps5term/linux` and
+  `ps5term/private`, wherever they appear, such as `/user/data/ps5term/ssh`. They hold your
+  SSH password and host key, the disk Linux is running from with the list of ports opened
+  into it, and the lines you typed in the built-in shell. Programs in Linux can reach the
+  Internet, so they cannot read these. Any folder named `ps5term` cannot be renamed, deleted
+  or replaced from Linux either, since that would move them out of view. Change them with
+  the `ps5term` login instead.
 - **`chmod` never follows a symlink,** so it cannot change a file outside the shared folder.
 - **Only regular files open.** Devices and FIFOs are listed but refuse to open, because a native
   device could stall the emulator.

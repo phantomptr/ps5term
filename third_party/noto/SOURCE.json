@@ -2,7 +2,7 @@
   "repository": "https://github.com/google/fonts",
   "commit": "5bb28733cec313b63fbd415b574b5ae35c8aa8b8",
   "license": "OFL-1.1",
-  "note": "Used only by tools/generate-i18n.py to pre-render translated interface text into assets/i18n/*.runs; the fonts themselves are not distributed.",
+  "note": "Used by tools/generate-i18n.py to pre-render translated interface text into assets/i18n/*.runs, and (SC, TC, JP, KR) by tools/generate-wide-font.py to draw the terminal's wide glyphs into assets/fonts/wide.bin; the font files themselves are not distributed.",
   "files": [
     {
       "family": "notosanssc",

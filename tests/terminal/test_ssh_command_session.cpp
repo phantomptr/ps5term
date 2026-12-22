@@ -151,6 +151,53 @@ int main()
     assert(descriptor_count() == before);
     assert(streaming.finished() && streaming.write("x") == 0);
     assert(drain(streaming).out.empty());
+    // Exec standard input: kept until end of input, then given to the command that reads it.
+    {
+        CommandSession cat(SessionMode::exec, "cat", root);
+        assert(cat.write("hello\n\x03 world\n") == 14); // 0x03 is data here, not Ctrl+C
+        assert(drain(cat, 50).out.empty() && !cat.finished()); // waits for end of input
+        cat.finish_input();
+        result = drain(cat);
+        assert(result.out == "hello\n\x03 world\n" && result.err.empty());
+        assert(cat.finished() && cat.exit_status() == 0);
+        CommandSession save(SessionMode::exec, "cat > saved; cat; wc -c saved", root);
+        assert(save.write("one\ntwo\n") == 8);
+        save.finish_input();
+        result = drain(save); // the first reader took it all: the second cat sees nothing
+        assert(result.out.find("8") != std::string::npos && result.err.empty());
+        assert(result.out.find("one") == std::string::npos);
+        std::ifstream saved(std::string(root) + "/saved");
+        std::string text((std::istreambuf_iterator<char>(saved)), {});
+        assert(text == "one\ntwo\n");
+        CommandSession filter(SessionMode::exec, "sort | head -n 1", root);
+        assert(filter.write("pear\napple\n") == 11);
+        filter.finish_input();
+        assert(drain(filter).out == "apple\n" && filter.exit_status() == 0);
+        CommandSession empty(SessionMode::exec, "wc -l", root);
+        empty.finish_input();
+        result = drain(empty);
+        assert(empty.finished() && empty.exit_status() == 0 && result.err.empty());
+        // A command that reads nothing never waits, with input open or not.
+        CommandSession none(SessionMode::exec, "echo done", root);
+        assert(none.write("ignored") == 7);
+        assert(drain(none).out == "done\n" && none.finished());
+        // More than the limit: the reader fails; nothing partial is written.
+        CommandSession big(SessionMode::exec, "cat > toobig", root);
+        const std::string chunk(4096, 'z');
+        for (std::size_t sent = 0; sent <= term::BuiltinShell::text_limit; sent += chunk.size())
+            assert(big.write(chunk) == chunk.size());
+        big.finish_input();
+        result = drain(big);
+        assert(big.finished() && big.exit_status() == 1);
+        assert(result.err.find("512 KiB") != std::string::npos);
+        assert(std::filesystem::file_size(std::string(root) + "/toobig") == 0);
+        // An interrupt ends a command that is still waiting for input.
+        CommandSession waiting(SessionMode::exec, "cat", root);
+        assert(drain(waiting, 20).out.empty() && !waiting.finished());
+        waiting.interrupt();
+        drain(waiting);
+        assert(waiting.finished() && waiting.exit_status() == 130);
+    }
     std::filesystem::remove_all(root);
     std::puts("SSH command session tests passed");
 }

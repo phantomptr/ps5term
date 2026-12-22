@@ -107,6 +107,8 @@ class TerminalModel
     bool mouse_button(unsigned button, bool pressed, unsigned modifiers = none) noexcept;
     bool focus(bool focused) noexcept;
     void set_default_colors(Rgb foreground, Rgb background) noexcept;
+    // The 16 ANSI colours (a theme's); text already on screen keeps what it was drawn in.
+    void set_palette(const unsigned char colors[16][3]) noexcept;
     std::size_t take_output(std::span<char> bytes) noexcept;
 
   private:

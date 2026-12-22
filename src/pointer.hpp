@@ -329,12 +329,14 @@ enum class SettingsButton
     text_size,
     environments,
     about,
-    language
+    language,
+    theme
 };
 // Settings rows: SSH 208-628, Linux 644-848 (buttons on their own row, status lines
 // full width below), mouse/text 864-920, actions 932-1048.
 constexpr Rect text_size_button{1260, 870, 160, 44};
-constexpr Rect language_button{640, 870, 600, 44};
+constexpr Rect language_button{640, 870, 380, 44};
+constexpr Rect theme_button{1030, 870, 220, 44};
 constexpr Rect environments_button{668, 712, 600, 40};
 constexpr Rect linux_switch{1320, 656, 484, 44};
 constexpr Rect host_mount_switch{88, 712, 560, 40};

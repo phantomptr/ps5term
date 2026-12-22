@@ -1,0 +1,49 @@
+#!/bin/sh
+# PS5Term GPL-3.0-or-later. A few PS5 commands from inside Linux, for scripts:
+#   ps5 notify TEXT     a pop-up on the PS5's screen
+#   ps5 temps           CPU and SoC temperature
+#   ps5 df [-h] [PATH]  free space on the PS5's drives (PATH is a PS5 path)
+#   ps5 games           installed titles
+#   ps5 sysinfo | uptime | free [-h]
+# The request goes through the shared folder (/mnt/ps5) to the PS5Term app, which answers
+# only these commands. The exit status is the command's own.
+set -u
+usage() {
+ echo 'usage: ps5 notify TEXT | temps | df [-h] [PATH] | games | sysinfo | uptime | free [-h]' >&2
+ exit 2
+}
+[ "$#" -gt 0 ] || usage
+case "$1" in -h|--help|help) usage ;; esac
+dir=
+# PS5TERM_BRIDGE names the folder for tests; normally it is found under /mnt/ps5.
+for candidate in "${PS5TERM_BRIDGE:-}" /mnt/ps5/ps5term/bridge /mnt/ps5/data/ps5term/bridge; do
+ if [ -n "$candidate" ] && [ -d "$candidate" ]; then dir=$candidate; break; fi
+done
+[ -n "$dir" ] || { echo 'ps5: the PS5 files are not shared with Linux here (/mnt/ps5)' >&2; exit 1; }
+newline='
+'
+for argument in "$@"; do
+ case "$argument" in *"$newline"*) echo 'ps5: an argument cannot span lines' >&2; exit 2 ;; esac
+done
+id=$$.$(date +%s)
+cleanup() { rm -f "$dir/$id.tmp" "$dir/$id.req" "$dir/$id.out" "$dir/$id.status"; }
+trap 'cleanup; exit 130' HUP INT TERM
+for argument in "$@"; do printf '%s\n' "$argument"; done >"$dir/$id.tmp" &&
+ mv "$dir/$id.tmp" "$dir/$id.req" ||
+ { cleanup; echo 'ps5: cannot write the request' >&2; exit 1; }
+# The app looks four times a second; fifteen seconds is long past any answer.
+tries=0
+while [ ! -f "$dir/$id.status" ]; do
+ tries=$((tries + 1))
+ if [ "$tries" -gt 150 ]; then
+  cleanup
+  echo 'ps5: PS5Term did not answer (update the app, or bring it to the front)' >&2
+  exit 1
+ fi
+ sleep 0.1 2>/dev/null || sleep 1
+done
+status=$(cat "$dir/$id.status" 2>/dev/null)
+cat "$dir/$id.out" 2>/dev/null
+cleanup
+case "$status" in ''|*[!0-9]*) status=1 ;; esac
+exit "$status"

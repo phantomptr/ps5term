@@ -15,6 +15,8 @@ class Settings
     bool set_text_style(unsigned) noexcept;
     unsigned language() const noexcept; // 0 = Auto (the console's language)
     bool set_language(unsigned) noexcept;
+    unsigned theme() const noexcept; // 0 = the PS5Term theme
+    bool set_theme(unsigned) noexcept;
     bool ssh_enabled() const noexcept;
     bool set_ssh_enabled(bool enabled) noexcept;
     static bool read_ssh_password(char *output, std::size_t capacity,

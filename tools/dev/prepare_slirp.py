@@ -115,11 +115,14 @@ void tftp_input(struct sockaddr_storage *srcsas, struct mbuf *m) { (void)srcsas;
     # FIONREAD only sizes a UDP receive buffer. The owned policy supplies a
     # bounded default when the native socket layer rejects the request.
     edit("src/util.h", lambda s: replace_once(s, '#define ioctlsocket(s, r, v) ioctl(s, r, v)', '#define ioctlsocket(s, r, v) ps5_net_ioctl(s, r, v)'))
+    # Ports opened into Linux: an accepted connection joins the owned socket set, so it is
+    # counted, made nonblocking and closed like every other socket of the profile.
+    edit("src/tcp_subr.c", lambda s: replace_exactly(s, "s = accept(inso->s, (struct sockaddr *)&addr, &addrlen);", "s = ps5_net_accept(inso->s, (struct sockaddr *)&addr, &addrlen);", 2))
     version=files["src/libslirp-version.h.in"].decode()
     for key,value in {"MAJOR_VERSION":"4", "MINOR_VERSION":"9", "MICRO_VERSION":"7", "VERSION_STRING":'"4.9.7-ps5term"'}.items():
         version=version.replace(f"@SLIRP_{key}@", value)
     files["src/libslirp-version.h"]=version.encode()
-    files["ps5term-provenance.json"]=(json.dumps({"archive_sha256":SHA256,"commit":COMMIT,"profile":"private compatibility subset: no process spawn, Unix forwarding, TFTP, host resolver discovery or IPv6 DNS; explicit resolver and owned socket policy"},indent=2)+"\n").encode()
+    files["ps5term-provenance.json"]=(json.dumps({"archive_sha256":SHA256,"commit":COMMIT,"profile":"private compatibility subset: no process spawn, Unix forwarding, TFTP, host resolver discovery or IPv6 DNS; explicit resolver and owned socket policy, also for connections accepted on forwarded ports"},indent=2)+"\n").encode()
     return files
 
 def prepare(archive: Path, output: Path):
