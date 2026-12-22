@@ -1431,6 +1431,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "  native Linux: lx --install fetches Alpine Linux (x86-64); lx opens its shell,\n"
             "          lx COMMAND runs one command. It runs on the PS5's own CPU (experimental;\n"
             "          needs the ELF loader too). The PS5's files are under /ps5 there.\n"
+            "          Also: lx --install ubuntu|debian, then lx --in NAME [COMMAND].\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
             "Redirect: > file, >> file, < file, 2> file, 2>&1\n"
             "Wildcards: final filename * and ?; quote literal patterns; Linux has full globbing\n"
@@ -1533,40 +1534,115 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         // Linux programs on the PS5's own CPU: the runner is a PS5 program, started as `run`
         // starts one, with a folder of an x86-64 Linux system as its "/".
         static char run_word[] = "run", runner[] = "/data/ps5term/bin/lxrun.elf",
-                    system_root[] = "/data/ps5term/native/alpine", root_flag[] = "-r",
-                    install_flag[] = "-i", system_name[] = "alpine";
+                    root_flag[] = "-r", install_flag[] = "-i", shell[] = "/bin/sh",
+                    command_flag[] = "-c", alpine_root[] = "/data/ps5term/native/alpine";
+        // Debian publishes its root archive over HTTPS only, so Alpine's wget fetches it; the
+        // SHA-256 pins the file (debuerreotype/docker-debian-artifacts, branch dist-amd64).
+        static char debian_script[] =
+            "set -e; d=/ps5/data/ps5term/native/debian; t=/tmp/debian-root.tar.gz; "
+            "echo 'Fetching Debian 13 (x86-64), about 30 MB'; "
+            "wget -q -O $t https://github.com/debuerreotype/docker-debian-artifacts/raw/"
+            "487d9833dca11a746bb161bf9c7d7277a17c41b3/trixie/slim/oci/blobs/rootfs.tar.gz; "
+            "echo '95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b  '$t | "
+            "sha256sum -c -s || { echo 'The file fetched is not the published one; nothing was "
+            "unpacked'; rm -f $t; exit 1; }; "
+            "echo 'Checked: SHA-256 matches'; echo \"Unpacking into ${d#/ps5}\"; mkdir -p $d; "
+            "tar xzf $t -C $d; rm -f $t; "
+            "[ -s $d/etc/resolv.conf ] || printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > "
+            "$d/etc/resolv.conf; echo 'Debian is installed. Open it with: lx --in debian'";
+        static char root[64];
         if (!install_native_runner(runner))
         {
             diagnostic("lx: this build has no Linux runner\n", 1);
             return;
         }
-        std::array<char *, 40> words{};
-        int count = 0;
-        words[static_cast<std::size_t>(count++)] = run_word;
-        words[static_cast<std::size_t>(count++)] = runner;
-        if (argc == 2 && std::strcmp(argv[1], "--install") == 0)
+        const auto known = [](const char *name)
         {
-            ::mkdir("/data/ps5term/native", 0777);
-            ::chmod("/data/ps5term/native", 0777); // Written by the runner, which is another user.
-            words[static_cast<std::size_t>(count++)] = install_flag;
-            words[static_cast<std::size_t>(count++)] = system_name;
-            words[static_cast<std::size_t>(count++)] = system_root;
-        }
-        else
+            return std::strcmp(name, "alpine") == 0 || std::strcmp(name, "ubuntu") == 0 ||
+                   std::strcmp(name, "debian") == 0;
+        };
+        const auto installed = [](const char *name)
         {
+            char probe[96];
             struct stat st
             {
             };
-            if (::stat("/data/ps5term/native/alpine/bin", &st) != 0)
+            std::snprintf(probe, sizeof probe, "/data/ps5term/native/%s/bin", name);
+            return ::lstat(probe, &st) == 0;
+        };
+        std::array<char *, 40> words{};
+        int count = 0, first = 1;
+        const char *system = "alpine";
+        words[static_cast<std::size_t>(count++)] = run_word;
+        words[static_cast<std::size_t>(count++)] = runner;
+        if (argc >= 2 && std::strcmp(argv[1], "--install") == 0)
+        {
+            if (argc > 3 || (argc == 3 && !known(argv[2])))
             {
-                diagnostic("lx: no Linux system yet. Run: lx --install  (fetches Alpine Linux, "
-                           "about 4 MB)\n",
+                usage("lx --install [alpine|ubuntu|debian]");
+                return;
+            }
+            if (argc == 3)
+                system = argv[2];
+            if (installed(system))
+            {
+                diagnostic("lx: that system is already there. To start over, remove its folder "
+                           "under /data/ps5term/native first (rm -r).\n",
                            1);
                 return;
             }
+            ::mkdir("/data/ps5term/native", 0777);
+            ::chmod("/data/ps5term/native", 0777); // Written by the runner, which is another user.
+            std::snprintf(root, sizeof root, "/data/ps5term/native/%s", system);
+            if (std::strcmp(system, "debian") == 0)
+            {
+                if (!installed("alpine"))
+                {
+                    diagnostic("lx: Debian is fetched with Alpine's tools. Run lx --install "
+                               "first, then lx --install debian.\n",
+                               1);
+                    return;
+                }
+                words[static_cast<std::size_t>(count++)] = root_flag;
+                words[static_cast<std::size_t>(count++)] = alpine_root;
+                words[static_cast<std::size_t>(count++)] = shell;
+                words[static_cast<std::size_t>(count++)] = command_flag;
+                words[static_cast<std::size_t>(count++)] = debian_script;
+            }
+            else
+            {
+                words[static_cast<std::size_t>(count++)] = install_flag;
+                static char name[16];
+                std::snprintf(name, sizeof name, "%s", system);
+                words[static_cast<std::size_t>(count++)] = name;
+                words[static_cast<std::size_t>(count++)] = root;
+            }
+        }
+        else
+        {
+            if (argc >= 2 && std::strcmp(argv[1], "--in") == 0)
+            {
+                if (argc < 3 || !known(argv[2]))
+                {
+                    usage("lx --in alpine|ubuntu|debian [COMMAND]");
+                    return;
+                }
+                system = argv[2];
+                first = 3;
+            }
+            if (!installed(system))
+            {
+                diagnostic(std::strcmp(system, "alpine") == 0
+                               ? "lx: no Linux system yet. Run: lx --install  (fetches Alpine "
+                                 "Linux, about 4 MB)\n"
+                               : "lx: that system is not installed. Run: lx --install NAME\n",
+                           1);
+                return;
+            }
+            std::snprintf(root, sizeof root, "/data/ps5term/native/%s", system);
             words[static_cast<std::size_t>(count++)] = root_flag;
-            words[static_cast<std::size_t>(count++)] = system_root;
-            for (int i = 1; i < argc && count < 36; ++i)
+            words[static_cast<std::size_t>(count++)] = root;
+            for (int i = first; i < argc && count < 36; ++i)
                 words[static_cast<std::size_t>(count++)] = argv[i];
         }
         execute_command(count, words.data());

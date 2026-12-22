@@ -489,9 +489,9 @@ static unsigned move_code(uint8_t *to, const uint8_t *from, unsigned size)
     }
     return size;
 }
-/* A stub for one system call: the instructions moved from before it; a step over the 128
- * bytes a Linux function may use below its stack pointer, the call's number in the table,
- * and a jump into the runner; then the instructions moved from after it and a jump back. */
+/* A stub for one system call: the instructions moved from before it; the program's rax put
+ * away, the call's number in the table in its place, and a jump into the runner; then the
+ * instructions moved from after it and a jump back. */
 static uint8_t *make_stub(const uint8_t *site, const uint8_t *before, unsigned before_len, const uint8_t *after, unsigned after_len,
                           int ends_in_return, const uint8_t *back)
 {
@@ -503,8 +503,9 @@ static uint8_t *make_stub(const uint8_t *site, const uint8_t *before, unsigned b
     p += before_len;
     int id = site_add((uint64_t)p);
     if (id < 0) return NULL;
-    static const uint8_t step_over[] = {0x48, 0x8d, 0xa4, 0x24, 0x70, 0xff, 0xff, 0xff, 0x68}; /* lea -0x90(%rsp),%rsp; push imm32 */
-    memcpy(p, step_over, sizeof step_over); p += sizeof step_over;
+    /* Nothing is put on the program's stack: a thread that is ending has already given its stack back. */
+    static const uint8_t keep_rax[] = {0x65, 0x48, 0x89, 0x04, 0x25, 0x78, 0x00, 0x00, 0x00, 0xb8}; /* mov %rax,%gs:0x78; mov $imm32,%eax */
+    memcpy(p, keep_rax, sizeof keep_rax); p += sizeof keep_rax;
     memcpy(p, &id, 4); p += 4;
     static const uint8_t jump_far[] = {0xff, 0x25, 0, 0, 0, 0}; /* jmp *0(%rip) */
     uint64_t entry = (uint64_t)thunk_entry;
@@ -2058,7 +2059,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         struct pollfd *fds = (struct pollfd *)a;
         const int64_t *t = (const int64_t *)c;
         int wait = n == 7 ? (int)c : t ? (int)(t[0] * 1000 + t[1] / 1000000) : -1;
-        static short asked[1024];
+        short asked[1024]; /* not shared: several threads may be here at once */
         if (b > 1024) return -22;
         for (uint64_t i = 0; i < b; i++) { asked[i] = fds[i].events; fds[i].events = (short)((asked[i] & 0x00ff) | (asked[i] & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
         int ready = poll(fds, (nfds_t)b, wait), failed = errno;
@@ -2436,8 +2437,8 @@ static void on_trap(int sig, void *info, uint64_t *context)
     leave(context);
 }
 
-/* By jump: a stub (see make_stub) arrives here with the program's registers untouched, its
- * stack pointer 0x98 lower, and the call's number in the table on the stack. The registers
+/* By jump: a stub (see make_stub) arrives here with the program's registers untouched but
+ * rax, which it has put away, and the call's place in the table in rax. The registers
  * go into the same layout a trap gives, the runner continues on a stack of its own, and
  * afterwards the program is resumed from that layout: at the stub's second half, or
  * wherever a signal handler or its return says. Nothing here needs the kernel. */
@@ -2484,17 +2485,16 @@ __attribute__((used)) void thunk_c(void)
 /* Load the registers kept for this thread and continue the program there. */
 __attribute__((naked)) void thunk_entry(void)
 {
-    __asm__("mov %rax, %gs:0x78\n"
-            "pop %rax\n mov %rax, %gs:0x140\n"
-            "lea 0x90(%rsp), %rax\n mov %rax, %gs:0xf8\n"
+    __asm__("mov %rax, %gs:0x140\n" /* the stub left the call's place in the table here, and the program's rax at 0x78 */
+            "mov %rsp, %gs:0xf8\n"
             "mov %rdi, %gs:0x48\n mov %rsi, %gs:0x50\n mov %rdx, %gs:0x58\n"
             "mov %rcx, %gs:0x60\n mov %r8, %gs:0x68\n mov %r9, %gs:0x70\n"
             "mov %rbx, %gs:0x80\n mov %rbp, %gs:0x88\n mov %r10, %gs:0x90\n"
             "mov %r11, %gs:0x98\n mov %r12, %gs:0xa0\n mov %r13, %gs:0xa8\n"
             "mov %r14, %gs:0xb0\n mov %r15, %gs:0xb8\n"
+            "mov %gs:0x148, %rsp\n" /* the runner's own stack from here on */
             "pushfq\n pop %rax\n mov %rax, %gs:0xf0\n"
             "fxsave64 %gs:0x200\n"
-            "mov %gs:0x148, %rsp\n"
             "cld\n"
             "call thunk_c\n"
             ".globl thread_resume\n thread_resume:\n"
@@ -2578,6 +2578,8 @@ static void probe_context(void)
 static const struct { const char *name, *host, *path, *sha256, *label; } known_roots[] = {
     {"alpine", "dl-cdn.alpinelinux.org", "/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz",
      "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53", "Alpine Linux 3.25.1 (x86-64)"},
+    {"ubuntu", "cdimage.ubuntu.com", "/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz",
+     "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86", "Ubuntu Base 24.04.5 LTS (x86-64)"},
 };
 /* The address of a host name: one question to a public resolver (the PS5's own resolver is
  * not reachable by number), the first address in the answer. */
@@ -2718,7 +2720,7 @@ static int install_root(const char *what, const char *folder)
     }
     if (!archive) { /* a file on the console */
         int fd = open(what, O_RDONLY);
-        if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 20) { printf("lxrun: %s: neither a known system (try: alpine) nor a .tar.gz file\n", what); if (fd >= 0) close(fd); return 2; }
+        if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 20) { printf("lxrun: %s: neither a known system (alpine, ubuntu) nor a .tar.gz file\n", what); if (fd >= 0) close(fd); return 2; }
         archive_size = (size_t)st.st_size; archive_room = (archive_size + HOST_PAGE) & ~(HOST_PAGE - 1);
         archive = mmap(NULL, archive_room, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
         if (archive == MAP_FAILED || fill(archive, archive_size, fd, 0) != 0) { printf("lxrun: %s: cannot be read\n", what); close(fd); return 1; }
