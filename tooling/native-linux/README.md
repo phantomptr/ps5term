@@ -33,24 +33,29 @@ need (each fetches its package the first time):
 ```text
 /data$ bash                  Bash, in the folder you are in (the PS5's files are under /ps5)
 /data$ web                   a terminal in a browser: prints http://ADDRESS:7681, a user and a password
-/data$ share /data/homebrew  that folder as a network drive (WebDAV) on port 8080, with a password
+/data$ share /data/homebrew  that folder as a network drive on port 8080, with a password (WebDAV, which Finder can connect to)
 /data$ mosh                  starts a Mosh server and prints the command for your computer
 /data$ tailscale up          signs this console in to your Tailscale network (prints a link)
 /data$ lx --export debian /data/debian.tar.gz     a whole system as one file
-/data$ lx --import work /data/debian.tar.gz       ...and back, under any name: lx --in work
+/data$ lx --import work /data/debian.tar.gz       ...and back, under a name of your own: lx --in work
 ```
 
-`web` and `share` make a new password each time they start and are not encrypted: use them
-on your own network. Both run until Ctrl+C. `mosh` and `tailscale` leave their server
-running after the command returns.
+`web` and `share` make a new password each time they start. Neither is encrypted, and both
+answer on every network the console is on: anyone who can see the traffic can read the
+password, and with it gets a shell that can reach every file on the console (`web`) or can
+read, change and delete what is in the shared folder (`share`). Use them on your own network,
+and stop them with Ctrl+C when done.
 
-Options, before the program: `-r ROOT` the folder that is the program's `/`; `-i NAME|FILE.tar.gz
-ROOT` install a system (`alpine`, `ubuntu`, or an archive already on the console); `-m MB` how
-much memory to keep for programs' code (256 unless said; see the limits below); `-t` list every
-system call on the screen, `-T FILE` into a file; `-x FILE` a line for every program that ends
-with a status other than 0, with its last system calls (a crash always leaves a report in
-`/data/ps5term/crash`, which keeps the last twenty); `-d FOLDER` and `-D FOLDER` test what
-this console allows; `-k PID...` end processes of an earlier run that are stuck.
+`mosh` leaves its server running until its session ends, or a minute passes with nobody
+connecting. `tailscale` leaves its service running; `tailscale stop` ends it. Its sign-in is
+kept in that Alpine system (`/var/lib/tailscale`), and `lx --export` leaves it out.
+
+`lx --export` needs the Alpine system (it packs with Alpine's tools), will not write over an
+existing file, and puts everything else in that system into the file: saved keys and shell
+history too. A name for `--import` is up to 16 small letters, digits and dashes.
+
+These commands, `games --all` and `launch` start a program in the tab, as `run` does: they
+work in PS5Term's own tabs, not over SSH, and not with `|` or `>`.
 
 ## What was tried on a console
 
@@ -91,9 +96,9 @@ Servers and terminals, from a Mac on the same network:
 - `mosh-server` with the Mac's `mosh-client`: a shell, `tty` naming the pseudo-terminal, Ctrl+C.
 - `dufs` (the `share` command): read, upload, list, make a folder, move and delete over WebDAV.
 - `tmux`: a detached session, keys sent to it, its screen read back.
-- Tailscale: its daemon in userspace-networking mode, `tailscale up` as far as the sign-in
-  link, and its network check. Signing in and reaching the console over a tailnet were not
-  tried.
+- Tailscale: its service (in the mode that needs no network driver), `tailscale up` as far
+  as the sign-in link, and its network check. Signing in, and reaching the console through
+  Tailscale, were not tried.
 - A C program compiled on the console with `gcc`, crashing on purpose: the report named the
   right function offsets for the crash and its three callers.
 

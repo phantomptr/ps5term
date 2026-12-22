@@ -52,9 +52,11 @@
   [tooling/native-linux/README.md](tooling/native-linux/README.md).
 - **Built on that Linux, in the built-in shell** (each fetched on first use, after
   `lx --install`): `bash`; `web` for a terminal in any browser; `share` to make a folder a
-  network drive in Finder or Explorer; `mosh` for a connection that survives Wi-Fi drops;
-  `tailscale` to reach the console from outside your network; `lx --export` and `--import`
-  to carry a whole system to another console as one file.
+  network drive (tried from a Mac's Finder-style client; Windows not tried); `mosh` for a
+  connection that survives Wi-Fi drops; `tailscale` to sign the console in to your Tailscale
+  network (signing in and reaching the console that way are not tried yet); `lx --export`
+  and `--import` to carry a whole system as one file. These run in PS5Term's own tabs, not
+  over SSH.
 - **Titles**: `games --all` lists every installed title and `launch TITLEID` starts a PS5
   title (PS4 titles are refused). See [docs/PS5_TOOLS.md](docs/PS5_TOOLS.md).
 - **Crash reports for Linux programs**: when one crashes, PS5Term shows the file and offset it

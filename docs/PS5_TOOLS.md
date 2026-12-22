@@ -46,7 +46,7 @@ it, what the code means:
 | Code | Meaning |
 |---|---|
 | `0x8002....` | The console's kernel refused to start it |
-| `0x80940033` | The console starts no homebrew or fake-package title right now |
+| `0x80940033` | The console starts no homebrew title right now |
 
 ## PS4 titles are refused
 
@@ -58,8 +58,10 @@ started this way on firmware 13.60, so `ps5tool` checks first and refuses:
 ps5tool: not starting CUSA00001: it is a PS4 title, and starting one has switched a console off.
 ```
 
-It also refuses an id that is not installed, and anything that is not a title id (four
-capital letters and five digits). There is no option to turn the check off. Start PS4 titles
+It also refuses the console's own apps (ids starting `NPXS`), an id that is not installed,
+anything that is not a title id (four capital letters and five digits), and any launch while
+nobody is signed in on the console. A title counts as PS4 if anything about it is: a `CUSA`
+id, or a PS4-style details file beside its PS5 one. There is no option to turn the check off. Start PS4 titles
 from the home screen.
 
 ## For developers

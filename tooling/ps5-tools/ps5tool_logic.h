@@ -91,7 +91,7 @@ static int ps5tool_valid_user(uint32_t user)
 static const char *ps5tool_launch_sentence(uint32_t code)
 {
     if (code == 0x80940033u)
-        return "the console starts no homebrew or fake-package title right now";
+        return "the console starts no homebrew title right now";
     if ((code & 0xFFFF0000u) == 0x80020000u)
         return "the console's kernel refused to start it";
     return NULL;

@@ -26,10 +26,10 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Linux programs on the PS5's own CPU, experimental ([README](../tooling/native-linux/README.md)) | `lx --install` (Alpine; also `ubuntu`, `debian`, `fedora`), then `lx`, `lx COMMAND` or `lx --in NAME` in the built-in shell | As for `run` | As for `run` |
 | Bash on the PS5's own CPU | `bash` in the built-in shell (needs `lx --install`; fetched on first use) | As for `run` | As for `run` |
 | A terminal in a web browser | `web [PORT]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
-| A folder as a network drive (WebDAV: Finder, Explorer) | `share [FOLDER]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
+| A folder as a network drive (WebDAV; tried from a Mac) | `share [FOLDER]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
 | Mosh (a connection that survives Wi-Fi drops) | `mosh [PORT]`: shows the command to type on your computer | As for `run` | As for `run` |
-| Tailscale (reach the console from outside your network) | `tailscale up` to sign in, `tailscale status`, any `tailscale` command | As for `run` | As for `run` |
-| Copy a Linux system to a file and back | `lx --export NAME FILE.tar.gz`, `lx --import NAME FILE.tar.gz`, then `lx --in NAME` | As for `run` | As for `run` |
+| Tailscale (sign the console in to your Tailscale network; reaching it that way is not tried yet) | `tailscale up` to sign in, `tailscale status`, any `tailscale` command, `tailscale stop` | As for `run` | As for `run` |
+| Copy a Linux system to a file and back (needs Alpine installed) | `lx --export NAME FILE.tar.gz`, `lx --import NAME FILE.tar.gz`, then `lx --in NAME` | As for `run` | As for `run` |
 | List every installed title; start a PS5 title ([PS5_TOOLS.md](PS5_TOOLS.md)) | `games --all`, `launch TITLEID` | As for `run` | As for `run` |
 | Text size | Settings: focus Text, Enter | Text size button | Focus Text, Cross |
 | Language (Auto follows the PS5) | Settings: focus Language, Enter | Language button | Focus Language, Cross |
