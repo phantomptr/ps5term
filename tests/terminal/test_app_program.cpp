@@ -44,9 +44,10 @@ struct AppTest
         return false;
     }
     static void run(const std::string &launcher, const std::string &request,
-                    const std::string &terminfo)
+                    const std::string &terminfo, bool key_mode)
     {
         FakeLoader loader;
+        loader.key_mode = key_mode;
         loader.request_path = request;
         loader.start(true);
         App app;
@@ -70,6 +71,25 @@ struct AppTest
         assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "name?"); }));
         assert(!app.active_connection().native()); // Cooked: the line editor collects a line.
         type(app, "Ada");
+        if (key_mode)
+        {
+            // The program asked for single keys: they go to it at once, Enter stays CR and
+            // Ctrl+C is a byte for it, not a signal.
+            assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "keymode"); }));
+            app.tick(now += 10000);
+            assert(app.active_connection().native());
+            app.key(Key::character, 'x');
+            app.key(Key::enter, 0);
+            app.key(Key::interrupt, 0);
+            assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "got=780d03"); }));
+            assert(!loader.got_interrupt);
+            // ...and gave them back: a line is collected again and Enter ends it.
+            assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "again?"); }));
+            app.tick(now += 10000);
+            assert(!app.active_connection().native());
+            type(app, "yes");
+            assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "line yes"); }));
+        }
         assert(wait_for(app, now, [](App &a) { return a.model_.alternate_screen(); }));
         app.tick(now += 10000);
         assert(app.active_connection().native()); // Full screen: keys go straight to it.
@@ -96,7 +116,9 @@ int main()
     FILE *file = std::fopen(launcher.c_str(), "wb");
     std::fwrite(launcher_bytes.data(), 1, launcher_bytes.size(), file);
     std::fclose(file);
-    term::AppTest::run(launcher, request, terminfo);
+    term::AppTest::run(launcher, request, terminfo, false);
+    term::AppTest::run(launcher, request, terminfo, true);
     std::system((std::string("rm -rf ") + directory).c_str());
-    std::puts("PASS: run through the app: line editor, full-screen keys, Ctrl+C");
+    std::puts("PASS: run through the app: line editor, full-screen keys, Ctrl+C, and a program "
+              "that asks for single keys");
 }

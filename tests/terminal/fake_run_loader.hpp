@@ -102,6 +102,7 @@ struct FakeLoader
     std::thread thread;
     std::atomic<bool> got_interrupt{false};
     std::string received_arguments;
+    bool key_mode = false; // The program first asks for single keys and Ctrl+C as a key.
     void start(bool interrupt_kills)
     {
         listener = listen_any(port);
@@ -144,6 +145,27 @@ struct FakeLoader
         put(data, "name? ");
         const auto name = line_from(data);
         put(data, "hi " + name + "\n");
+        if (key_mode)
+        {
+            // What a program that keeps the terminal's settings itself sends (lxrun does):
+            // keys one at a time, Enter as it is (so also no line feed added after it),
+            // Ctrl+C as a byte. Split across writes.
+            for (char ch : std::string_view("\033[?7727h\033[?7728h\033[20lkeymode"))
+            {
+                put(data, std::string_view(&ch, 1));
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            }
+            char byte = 0;
+            std::string got;
+            static constexpr char hex[] = "0123456789abcdef";
+            while (got.size() < 6 && recv(data, &byte, 1, 0) == 1)
+            {
+                got += hex[(byte >> 4) & 15];
+                got += hex[byte & 15];
+            }
+            put(data, " got=" + got + "\033[?7727l\033[?7728l\033[20h\nagain? ");
+            put(data, "line " + line_from(data) + "\n");
+        }
         // One byte at a time, as a real program's output can arrive: a sequence split
         // across reads must still switch screens.
         for (char ch : std::string_view("\033[?1049h\033[2J\033[HFULL SCREEN"))

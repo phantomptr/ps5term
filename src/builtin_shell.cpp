@@ -1583,8 +1583,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             struct stat st
             {
             };
-            std::snprintf(probe, sizeof probe, "/data/ps5term/native/%s/bin", name);
-            return ::lstat(probe, &st) == 0;
+            std::snprintf(probe, sizeof probe, "/data/ps5term/native/%s/etc", name);
+            return ::stat(probe, &st) == 0;
         };
         std::array<char *, 40> words{};
         int count = 0, first = 1;
