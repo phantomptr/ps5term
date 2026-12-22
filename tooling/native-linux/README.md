@@ -114,8 +114,10 @@ Not tried: anything graphical or running for hours; other firmware; other consol
 - **A program with several threads cannot replace itself** with another program (`exec`)
   from a thread; starting another program the usual way (fork, then exec) works.
 - **Signals in programs started by other programs** arrive when the program next makes a
-  system call, not at once. A program in a tight loop with its own Ctrl+C handler notices
-  late; one without a handler ends at once, as usual.
+  system call, not at once: a program in a tight loop with its own Ctrl+C handler notices
+  late (one without a handler ends at once, as usual). A program waiting in `epoll`, `poll`
+  or a sleep is woken for them; one waiting in a plain read on a pipe or socket, or in
+  `select`, is not, and notices when that wait ends.
 - **Links.** The PS5's `/data` has neither symbolic nor hard links. Under a root folder a
   symbolic link is kept as a small file and shown to programs as a link; a hard link becomes
   a copy. Looked at from outside (PS5Term's own shell, FTP), a link is a small file holding

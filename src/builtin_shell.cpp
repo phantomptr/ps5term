@@ -1613,9 +1613,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "echo \"Web terminal: http://$a:${1:-7681}\"; "
             "echo \"User: ps5   Password: $p\"; "
             "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
-            // -O: only pages this server sent may open a session.
-            "ttyd -O -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l 2>/dev/null "
-            "|| echo 'web: it stopped, or could not start (is that port in use?)'";
+            // -O: only pages this server sent may open a session. -d 1: it says only what goes
+            // wrong (a port in use, say). It takes this program's place, so Ctrl+C ends it at once.
+            "exec ttyd -d 1 -O -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l";
         static char mosh_script[] =
             PS5TERM_FETCH("mosh-server", "mosh", "Mosh") PS5TERM_ADDRESS
             "set -- $(mosh-server new -p \"${1:-60001}\" -- sh -l 2>/dev/null | grep 'MOSH CONNECT'); "
@@ -1631,8 +1631,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "echo \"User: ps5   Password: $p\"; "
             "echo 'On a Mac: Finder, Go, Connect to Server.'; "
             "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
-            "dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null 2>&1 "
-            "|| echo 'share: it stopped, or could not start (is port 8080 in use?)'";
+            // Its errors stay on the screen (port 8080 in use, say); Ctrl+C ends it at once.
+            "exec dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null";
         static char tailscale_script[] =
             PS5TERM_FETCH("tailscaled", "tailscale", "Tailscale (about 30 MB)")
             "s=/run/tailscale/tailscaled.sock; mkdir -p /run/tailscale /var/lib/tailscale /var/log; "

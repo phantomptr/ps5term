@@ -1495,6 +1495,41 @@ static void collect(int now)
         set[0] &= ~(1u << (got - 1));
     }
 }
+/* A forked process keeps the signals its program handles held back (see above), so they do
+ * not interrupt a wait: a server sitting in its event loop would notice Ctrl+C only when
+ * something else woke it. The PS5's kqueue can say "a signal was sent" without anything being
+ * delivered. One is kept for that (made again in each process: a kqueue is not handed down),
+ * and the waits a program idles in (epoll, poll, sleep) watch it and answer "interrupted". */
+static int signal_queue = -1, signal_queue_of;
+static uint32_t signal_queue_has;
+struct kevent11 { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata; };
+static int signal_wake(void)
+{
+    if (!collected_signals || !caught_bsd) return -1;
+    if (signal_queue < 0 || signal_queue_of != my_pid) {
+        long made = sys3(362, 0, 0, 0);
+        if (made < 0) return -1;
+        int high = fcntl((int)made, F_DUPFD, 760);
+        sys3(6, made, 0, 0);
+        if (high < 0) return -1;
+        if (high > fd_high) fd_high = high;
+        signal_queue = high; signal_queue_of = my_pid; signal_queue_has = 0;
+    }
+    for (int bsd = 1; bsd < 32; bsd++) {
+        uint32_t bit = 1u << (bsd - 1);
+        if (!((caught_bsd ^ signal_queue_has) & bit)) continue;
+        struct kevent11 change = {(uint64_t)bsd, -6, caught_bsd & bit ? 0x0001 : 0x0002, 0, 0, 0}; /* EVFILT_SIGNAL: add or delete */
+        sys6(363, signal_queue, (long)&change, 1, 0, 0, 0);
+    }
+    signal_queue_has = caught_bsd;
+    return signal_queue;
+}
+static int signal_woke(void) /* take what it has to say; whether it had anything */
+{
+    struct kevent11 got[8];
+    struct timespec none = {0, 0};
+    return signal_queue >= 0 && sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&none) > 0;
+}
 static void set_blocked(uint64_t lx)
 {
     uint32_t mask[4];
@@ -1894,7 +1929,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
     tables_busy = 0; threads_started = 0; /* this is the only thread; the call that led here took the lock and never returns */
     me()->alt_stack = me()->alt_size = 0;  /* the old program's signal stack is not the new one's */
     for (int fd = 3; fd < 1024 && fd <= fd_high + 64; fd++) {
-        if (fd == terminal_fd || fd == dead_fd || fd == say_fd || fd == exit_log || fd == plan.fd || fd == plan.loader_fd) continue;
+        if (fd == terminal_fd || fd == dead_fd || fd == say_fd || fd == exit_log || fd == signal_queue || fd == plan.fd || fd == plan.loader_fd) continue;
         int flags = fcntl(fd, F_GETFD), kept_for = -1;
         if (flags < 0 || !(flags & FD_CLOEXEC)) continue;
         for (int i = 0; i <= fd_high && i < 1024 && kept_for < 0; i++) /* the hidden end of a descriptor that stays */
@@ -2571,7 +2606,6 @@ static long root_access(int dirfd, const char *host, int mode)
 /* epoll, on the PS5's kqueue: one kqueue per epoll descriptor, a read and a write filter per
  * watched descriptor (switched on or off as asked), the program's 64 bits of data kept with
  * each. A kqueue is not handed down to a forked process, as an epoll descriptor would be. */
-struct kevent11 { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata; };
 struct lx_epoll_event { uint32_t events; uint64_t data; } __attribute__((packed));
 static long lx_kqueue(int cloexec, int kind)
 {
@@ -2618,11 +2652,18 @@ static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long t
 {
     struct kevent11 got[64];
     struct timespec wait = {timeout_ms / 1000, (timeout_ms % 1000) * 1000000};
+    static uint16_t watching[1024]; /* per epoll descriptor: the signal queue it watches, plus one */
+    int signals = signal_wake(), interrupted = 0;
     if (room <= 0) return -22;
+    if (signals >= 0 && epfd >= 0 && epfd < 1024 && watching[epfd] != signals + 1) {
+        struct kevent11 change = {(uint64_t)signals, -1, 0x0001, 0, 0, 0x7369676e616c7321ull};
+        if (sys6(363, epfd, (long)&change, 1, 0, 0, 0) >= 0) watching[epfd] = (uint16_t)(signals + 1);
+    }
     long count = sys6(363, epfd, 0, 0, (long)got, room > 64 ? 64 : room, timeout_ms < 0 ? 0 : (long)&wait);
     if (count < 0) return -lx_errno((int)-count);
     int made = 0;
     for (long i = 0; i < count; i++) {
+        if (signals >= 0 && got[i].ident == (uint64_t)signals && got[i].filter == -1 && got[i].udata == 0x7369676e616c7321ull) { interrupted = 1; continue; } /* not the program's: a signal was sent */
         uint32_t events = got[i].filter == -1 ? 0x1 : 0x4;
         if (got[i].flags & 0x8000) events |= got[i].filter == -1 ? 0x2000 | (got[i].data == 0 ? 0x10 : 0) : 0x10 | 0x8; /* EV_EOF: the other end is gone */
         if (got[i].flags & 0x4000) events |= 0x8;                                                                    /* EV_ERROR */
@@ -2635,6 +2676,7 @@ static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long t
         if (same >= 0) out[same].events |= events;
         else { out[made].events = events; out[made].data = got[i].udata; made++; }
     }
+    if (interrupted && signal_woke() && !made) return -4; /* nothing else to report: "interrupted", and the signal is seen to on the way out */
     return made;
 }
 /* A timer descriptor (timerfd): a kqueue holding one timer. Reading it gives how many times
@@ -2805,11 +2847,14 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         struct pollfd *fds = (struct pollfd *)a;
         const int64_t *t = (const int64_t *)c;
         int wait = n == 7 ? (int)c : t ? (int)(t[0] * 1000 + t[1] / 1000000) : -1;
-        short asked[1024]; /* not shared: several threads may be here at once */
+        struct pollfd all[1025]; /* not shared: several threads may be here at once */
+        int signals = signal_wake();
         if (b > 1024) return -22;
-        for (uint64_t i = 0; i < b; i++) { asked[i] = fds[i].events; fds[i].events = (short)((asked[i] & 0x00ff) | (asked[i] & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
-        int ready = poll(fds, (nfds_t)b, wait), failed = errno;
-        for (uint64_t i = 0; i < b; i++) { fds[i].events = asked[i]; if ((asked[i] & 0x100) && (fds[i].revents & POLLOUT)) fds[i].revents |= 0x100; }
+        for (uint64_t i = 0; i < b; i++) { all[i] = fds[i]; all[i].events = (short)((fds[i].events & 0x00ff) | (fds[i].events & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
+        if (signals >= 0) all[b] = (struct pollfd){signals, POLLIN, 0}; /* one more: "a signal was sent" (see signal_wake) */
+        int ready = poll(all, (nfds_t)b + (signals >= 0), wait), failed = errno;
+        if (ready > 0 && signals >= 0 && all[b].revents) { ready--; if (signal_woke() && !ready) { ready = -1; failed = EINTR; } }
+        for (uint64_t i = 0; i < b; i++) { fds[i].revents = all[i].revents; if ((fds[i].events & 0x100) && (all[i].revents & POLLOUT)) fds[i].revents |= 0x100; }
         errno = failed;
         return result(ready); }
     case 23: return result(select((int)a, (fd_set *)b, (fd_set *)c, (fd_set *)d, (struct timeval *)e));
@@ -2924,6 +2969,11 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
             ts.tv_sec -= now.tv_sec; ts.tv_nsec -= now.tv_nsec;
             if (ts.tv_nsec < 0) { ts.tv_nsec += 1000000000; ts.tv_sec--; }
             if (ts.tv_sec < 0) return 0;
+        }
+        if (signal_wake() >= 0) { /* a sleep that a signal can end */
+            struct kevent11 got[8];
+            long woke = sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&ts);
+            return woke > 0 || woke == -EINTR ? -4 : 0;
         }
         return result(nanosleep(&ts, NULL)); }
     case 37: { struct itimerval timer = {{0, 0}, {(time_t)a, 0}}, before; setitimer(ITIMER_REAL, &timer, &before); return before.it_value.tv_sec; }
