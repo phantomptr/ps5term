@@ -1560,9 +1560,10 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         static char run_word[] = "run", runner[] = "/data/ps5term/bin/lxrun.elf",
                     root_flag[] = "-r", alpine_root[] = "/data/ps5term/native/alpine",
                     shell[] = "/bin/sh", command_flag[] = "-c", zero[] = "sh";
-        // The address the console is reached at, and a password made for this one start.
-        #define PS5TERM_ADDRESS "a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1); "
-        #define PS5TERM_PASSWORD "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
+// The address the console is reached at, and a password made for this one start.
+#define PS5TERM_ADDRESS                                                                            \
+    "a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1); "
+#define PS5TERM_PASSWORD "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
         static char web_script[] =
             "set -e; command -v ttyd >/dev/null || { echo 'Fetching the web terminal (ttyd), "
             "once'; apk add -q ttyd; }; " PS5TERM_ADDRESS PS5TERM_PASSWORD
@@ -1596,8 +1597,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         static char bash_script[] =
             "command -v bash >/dev/null || { echo 'Fetching Bash, once'; apk add -q bash || "
             "exit 1; }; exec bash \"$@\"";
-        #undef PS5TERM_ADDRESS
-        #undef PS5TERM_PASSWORD
+#undef PS5TERM_ADDRESS
+#undef PS5TERM_PASSWORD
         char *script = cmd == "web"         ? web_script
                        : cmd == "mosh"      ? mosh_script
                        : cmd == "share"     ? share_script
@@ -1607,10 +1608,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         if (script)
         {
             const bool port = cmd == "web" || cmd == "mosh";
-            if (port && (argc > 2 || (argc == 2 && (std::strspn(argv[1], "0123456789") !=
-                                                        std::strlen(argv[1]) ||
-                                                    std::atoi(argv[1]) < 1024 ||
-                                                    std::atoi(argv[1]) > 65535))))
+            if (port && (argc > 2 || (argc == 2 &&
+                                      (std::strspn(argv[1], "0123456789") != std::strlen(argv[1]) ||
+                                       std::atoi(argv[1]) < 1024 || std::atoi(argv[1]) > 65535))))
             {
                 usage(cmd == "web" ? "web [PORT]  (1024-65535; 7681 unless given)"
                                    : "mosh [PORT]  (1024-65535; 60001 unless given)");
@@ -1638,8 +1638,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             }
             std::array<char *, 40> words{};
             int count = 0;
-            for (char *word : {run_word, runner, root_flag, alpine_root, shell, command_flag,
-                               script, zero})
+            for (char *word :
+                 {run_word, runner, root_flag, alpine_root, shell, command_flag, script, zero})
                 words[static_cast<std::size_t>(count++)] = word;
             for (int i = 1; i < argc && count < 38; ++i)
                 words[static_cast<std::size_t>(count++)] = argv[i];
@@ -1730,8 +1730,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         const char *system = "alpine";
         words[static_cast<std::size_t>(count++)] = run_word;
         words[static_cast<std::size_t>(count++)] = runner;
-        if (argc >= 2 && (std::strcmp(argv[1], "--export") == 0 ||
-                          std::strcmp(argv[1], "--import") == 0))
+        if (argc >= 2 &&
+            (std::strcmp(argv[1], "--export") == 0 || std::strcmp(argv[1], "--import") == 0))
         {
             // One file holds a whole system: made by Alpine's tar (links and all), and read
             // back by the runner itself, so it can go to another console or a PC.
@@ -1766,8 +1766,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                     diagnostic("lx: packing uses Alpine's tools. Run lx --install first.\n", 1);
                     return;
                 }
-                for (char *word : {root_flag, alpine_root, shell, command_flag, export_script,
-                                   zero, argv[2], argv[3]})
+                for (char *word : {root_flag, alpine_root, shell, command_flag, export_script, zero,
+                                   argv[2], argv[3]})
                     words[static_cast<std::size_t>(count++)] = word;
             }
             else
@@ -1776,7 +1776,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 ::chmod("/data/ps5term/native", 0777);
                 std::snprintf(file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
                               argv[3][0] == '/' || cwd_[std::strlen(cwd_.data()) - 1] == '/' ? ""
-                                                                                            : "/",
+                                                                                             : "/",
                               argv[3]);
                 std::snprintf(root, sizeof root, "/data/ps5term/native/%s", argv[2]);
                 for (char *word : {install_flag, file, root})

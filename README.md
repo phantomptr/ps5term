@@ -50,6 +50,15 @@
   it is much faster than the built-in Linux below; it needs the same ELF loader as `run`,
   and has been tried on one console only. See
   [tooling/native-linux/README.md](tooling/native-linux/README.md).
+- **Built on that Linux, in the built-in shell** (each fetched on first use, after
+  `lx --install`): `bash`; `web` for a terminal in any browser; `share` to make a folder a
+  network drive in Finder or Explorer; `mosh` for a connection that survives Wi-Fi drops;
+  `tailscale` to reach the console from outside your network; `lx --export` and `--import`
+  to carry a whole system to another console as one file.
+- **Titles**: `games --all` lists every installed title and `launch TITLEID` starts a PS5
+  title (PS4 titles are refused). See [docs/PS5_TOOLS.md](docs/PS5_TOOLS.md).
+- **Crash reports for Linux programs**: when one crashes, PS5Term shows the file and offset it
+  crashed at and its likely callers, and keeps a full report under `/data/ps5term/crash`.
 - **Linux environments**: Settings → Linux environments installs and opens Alpine 3.23
   (`apk`) or Ubuntu 24.04 LTS (`apt`), each in its own tab, with its packages kept on the
   Linux disk. Make one the default for new Linux tabs, or remove it.

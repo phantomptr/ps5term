@@ -113,7 +113,8 @@ bool BuiltinShell::extra_command(std::string_view cmd, int argc, char **argv) no
         finish();
         return true;
     }
-    if (cmd == "games" && !(argc == 2 && std::strcmp(argv[1], "--all") == 0)) // --all: the titles tool
+    if (cmd == "games" &&
+        !(argc == 2 && std::strcmp(argv[1], "--all") == 0)) // --all: the titles tool
     {
         // games: titles this app can see, id and name. Folders named like a title id under
         // the places titles live; names from each title's param.json. The app's sandbox

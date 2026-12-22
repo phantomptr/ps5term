@@ -27,11 +27,29 @@ or directly:
 
 It needs what `run` needs: an ELF loader on port 9021.
 
+Commands of PS5Term's shell that are programs from the Alpine system, started with what they
+need (each fetches its package the first time):
+
+```text
+/data$ bash                  Bash, in the folder you are in (the PS5's files are under /ps5)
+/data$ web                   a terminal in a browser: prints http://ADDRESS:7681, a user and a password
+/data$ share /data/homebrew  that folder as a network drive (WebDAV) on port 8080, with a password
+/data$ mosh                  starts a Mosh server and prints the command for your computer
+/data$ tailscale up          signs this console in to your Tailscale network (prints a link)
+/data$ lx --export debian /data/debian.tar.gz     a whole system as one file
+/data$ lx --import work /data/debian.tar.gz       ...and back, under any name: lx --in work
+```
+
+`web` and `share` make a new password each time they start and are not encrypted: use them
+on your own network. Both run until Ctrl+C. `mosh` and `tailscale` leave their server
+running after the command returns.
+
 Options, before the program: `-r ROOT` the folder that is the program's `/`; `-i NAME|FILE.tar.gz
 ROOT` install a system (`alpine`, `ubuntu`, or an archive already on the console); `-m MB` how
 much memory to keep for programs' code (256 unless said; see the limits below); `-t` list every
 system call on the screen, `-T FILE` into a file; `-x FILE` a line for every program that ends
-with a status other than 0, with its last system calls; `-d FOLDER` and `-D FOLDER` test what
+with a status other than 0, with its last system calls (a crash always leaves a report in
+`/data/ps5term/crash`); `-d FOLDER` and `-D FOLDER` test what
 this console allows; `-k PID...` end processes of an earlier run that are stuck.
 
 ## What was tried on a console
@@ -66,6 +84,19 @@ Speed on that console, timed in whole seconds from inside the system:
 | SHA-256 of 1000 MB through a pipe | 9 s |
 | Starting a program (`/bin/true`, 1000 times from a shell) | 6 s: about 6 ms each |
 
+Servers and terminals, from a Mac on the same network:
+
+- `ttyd` (the `web` command): a browser-style session over its WebSocket: prompt, commands,
+  a window resize, Ctrl+C on a running command.
+- `mosh-server` with the Mac's `mosh-client`: a shell, `tty` naming the pseudo-terminal, Ctrl+C.
+- `dufs` (the `share` command): read, upload, list, make a folder, move and delete over WebDAV.
+- `tmux`: a detached session, keys sent to it, its screen read back.
+- Tailscale: its daemon in userspace-networking mode, `tailscale up` as far as the sign-in
+  link, and its network check. Signing in and reaching the console over a tailnet were not
+  tried.
+- A C program compiled on the console with `gcc`, crashing on purpose: the report named the
+  right function offsets for the crash and its three callers.
+
 Not tried: anything graphical or running for hours; other firmware; other consoles.
 
 ## What does not work, or not as on Linux
@@ -87,6 +118,17 @@ Not tried: anything graphical or running for hours; other firmware; other consol
 - **Owners and permissions.** Programs believe they are root; files really belong to the
   PS5 user the program runs as, and owner changes are accepted but not kept.
 - **`/proc` and `/sys`** are empty, so `ps`, `top` and anything reading them show nothing.
+  (The few `/proc/self` links a C library needs are answered.)
+- **Pseudo-terminals are the runner's own** (the PS5 has none): `/dev/ptmx` and `/dev/pts/N`
+  work for the program that opens the master and the programs it starts, which is how
+  `ttyd`, `mosh-server`, `tmux`, `script` and Python's `pty` use them. Another program cannot
+  open `/dev/pts/N` by name. Signals are not offered as a descriptor (`signalfd`), so
+  util-linux `script` does not run.
+- **The network as Linux describes it** is a loopback and one interface, `eth0`, with the
+  console's address; changes are not announced. An epoll descriptor is not handed down to a
+  forked process.
+- **A local socket with a name** is kept in the PS5's `/system_tmp` with a stand-in file at
+  the path the program gave (the PS5's `/data` cannot hold one).
 - **Memory mapped from a file is a copy**: changes are not written back to the file.
 - **Other systems.** `lx` knows Alpine, Ubuntu, Debian and Fedora; any other system's root
   archive can be unpacked with `lxrun -i FILE.tar.gz ROOT` and started with `-r ROOT`.
@@ -120,6 +162,11 @@ prints the first group for the console it runs on):
 - Memory comes in 16 KiB pages; Linux programs assume 4 KiB. Requests that do not line up
   are answered inside memory that is already mapped.
 - A `run` program's three standard descriptors cannot be closed, only replaced.
+- There are no pseudo-terminals (`posix_openpt`: no such call), no socket files on `/data`
+  ("not supported"; `/system_tmp` takes them), and kqueue is there: epoll and timer
+  descriptors are built on it.
+- Reserving plain memory is not counted until it is used (8 GB in each of twelve processes
+  was fine); only memory that may hold code is counted in full for every process.
 - Several library functions the SDK declares are not there on the console, and one missing
   function stops a program from loading without a word. `lxrun` makes all but the plainest
   PS5 calls by number.
