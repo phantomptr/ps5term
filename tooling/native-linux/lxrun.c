@@ -144,13 +144,22 @@ struct thread {
     long ended;                 /* 0x180 */
     uint8_t unused[0x200 - 0x188];
     uint8_t vectors[512];       /* 0x200 */
-    struct thread *next;
+    uint64_t set_parent, set_child; /* where a new thread's number is to be written */
+    volatile int started;
 } __attribute__((aligned(64)));
 _Static_assert(__builtin_offsetof(struct thread, site) == 0x140 && __builtin_offsetof(struct thread, stack_top) == 0x148 &&
                __builtin_offsetof(struct thread, self) == 0x150 && __builtin_offsetof(struct thread, vectors) == 0x200, "the stubs' assembly uses these offsets");
 static struct thread first_thread;
 static inline struct thread *me(void) { struct thread *thread; __asm__("mov %%gs:0x150, %0" : "=r"(thread)); return thread; }
 static void set_gs(struct thread *thread) { uint64_t value = (uint64_t)thread; thread->self = thread; sys3(165, 131, &value, 0); } /* AMD64_SET_GSBASE */
+/* With more than one thread, the runner's own tables (descriptors, memory, code) are changed
+ * by one thread at a time. Calls that may wait (read, sleep, wait for a child...) do not
+ * take this. */
+static volatile int tables_busy;
+static volatile int thread_count = 1;
+static int threads_started;
+static void lock_tables(void) { if (threads_started) while (__sync_lock_test_and_set(&tables_busy, 1)) sys3(331, 0, 0, 0); /* sched_yield */ }
+static void unlock_tables(void) { if (threads_started) __sync_lock_release(&tables_busy); }
 #define host_fs (me()->host)
 #define guest_fs (me()->guest)
 #define blocked (me()->mask)
@@ -455,7 +464,7 @@ static int site_add(uint64_t again)
         uint64_t *tails = malloc(sizeof *tails * room), *agains = malloc(sizeof *agains * room);
         if (!tails || !agains) { free(tails); free(agains); return -1; }
         if (nsites) { memcpy(tails, site_tail, sizeof *tails * nsites); memcpy(agains, site_again, sizeof *agains * nsites); }
-        free(site_tail); free(site_again);
+        if (!threads_started) { free(site_tail); free(site_again); } /* another thread may be reading the old ones */
         site_tail = tails; site_again = agains; sites_room = room;
     }
     site_again[nsites] = again; site_tail[nsites] = 0;
@@ -531,7 +540,7 @@ static int is_filler(const uint8_t *p, size_t left, unsigned *length)
  * memory they share), so that a program started again, by any of them, is not gone through
  * again: its system calls are rewritten from the list. A file is known by its place on disk,
  * size and time, and the piece of it that was placed. */
-struct seen_site { uint32_t at, end; uint8_t kind, before, after, returns; }; /* kind: 0 trap only, 1 moved from before (trap kept), 2 moved from after */
+struct seen_site { uint32_t at, end; uint8_t kind, before, after, returns; }; /* kind: 0 trap only, 1 moved from before (trap kept), 2 moved from after, 3 moved from before with the call's own bytes */
 struct seen_file { uint64_t device, number, size, time, changed, offset, length; uint32_t count, bytes; };
 static struct seen_site *noting; /* while a file is gone through: what is found */
 static unsigned noted, noting_room;
@@ -642,6 +651,18 @@ static unsigned patch(uint8_t *start, size_t size)
             while (n > 0 && before < 5 && have - n < 4) before += lengths[--n];
             if (before >= 5 && !lands_inside(targets, k - before, k) && (stub = make_stub(at - before, at - before, before, NULL, 0, 0, at + 2)) != NULL) trap_kept = 1;
         }
+        /* 4: three or four bytes of instructions before it, and the call's own two bytes (no trap is kept) */
+        if (!stub) {
+            int n = have;
+            before = 0;
+            while (n > 0 && before < 3 && have - n < 4) before += lengths[--n];
+            if (before >= 3 && !lands_inside(targets, k - before, k + 2) && (stub = make_stub(at - before, at - before, before, NULL, 0, 0, at + 2)) != NULL) {
+                note_site(at, at + 2, 3, before, 0, 0);
+                jump_to(at - before, stub, at + 2);
+                sites_jumped++; have = 0; k += 2;
+                continue;
+            }
+        }
         if (stub) { note_site(at, at + 2, 1, before, 0, 0); jump_to(at - before, stub, at); sites_jumped++; }
         else { note_site(at, at + 2, 0, 0, 0, 0); sites_trapped++; }
         /* the call itself traps: for a jump straight to it, and when nothing could be moved */
@@ -673,6 +694,11 @@ static int patch_from(uint8_t *memory, size_t size, const struct seen_site *site
         uint8_t *at = memory + site->at, *stub = NULL;
         if (site->kind == 2 && (stub = make_stub(at, NULL, 0, at + 2, site->after, site->returns, memory + site->end)) != NULL) {
             jump_to(at, stub, memory + site->end);
+            sites_jumped++;
+            continue;
+        }
+        if (site->kind == 3 && (stub = make_stub(at - site->before, at - site->before, site->before, NULL, 0, 0, at + 2)) != NULL) {
+            jump_to(at - site->before, stub, at + 2);
             sites_jumped++;
             continue;
         }
@@ -734,10 +760,7 @@ static int was_syscall(const uint8_t *at)
     for (int i = 0; i < nregions; i++) {
         size_t offset = (size_t)(at - regions[i].start);
         if (at >= regions[i].start && offset < regions[i].size) {
-            if (regions[i].bits[offset >> 3] & (1u << (offset & 7))) {
-                if (i) { struct region hit = regions[i]; regions[i] = regions[0]; regions[0] = hit; }
-                return 1;
-            }
+            if (regions[i].bits[offset >> 3] & (1u << (offset & 7))) return 1;
         }
     }
     return 0;
@@ -1559,6 +1582,7 @@ static long lx_exec(const char *path, char *const *argv, char *const *envp)
     char host[PATHN], seen[PATHN], first[256], *script_argv[3] = {NULL, NULL, NULL};
     int script_args = 0;
     if (!path) return -14;
+    if (thread_count > 1) { if (trace) say("[lxrun: a program with several threads cannot be replaced yet]\n"); return -11; }
     if (strlen(path) >= PATHN) return -36;
     strcpy(seen, path);
     plan.fd = plan.loader_fd = -1;
@@ -1727,8 +1751,9 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
     case 49: size = address_in((void *)b, (socklen_t)c, address); return result(bind((int)a, (void *)address, size));
     case 50: return result(listen((int)a, (int)b));
     case 43: case 288: { /* accept, accept4 */
-        int fd = settle(accept((int)a, (void *)address, &size));
+        int fd = accept((int)a, (void *)address, &size);
         if (fd < 0) return -lx_errno(errno);
+        lock_tables(); fd = settle(fd); unlock_tables();
         if (b) address_out(address, size, (void *)b, (uint32_t *)c);
         if (n == 288 && (d & 0x800)) fcntl(fd, F_SETFL, O_NONBLOCK);
         if (n == 288 && (d & 0x80000)) fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -1958,6 +1983,51 @@ static long lx_read(int fd, uint8_t *bytes, size_t size)
     default: return result(read(fd, bytes, size));
     }
 }
+/* futex: wait on, or wake waiters on, a number in memory. The PS5's own form of this is
+ * _umtx_op (454): wait while the number is still the one given (11, or 15 for memory not
+ * shared with other processes), wake (3, or 16). */
+static long lx_futex(uint64_t address, int operation, uint64_t value, uint64_t timeout, uint64_t address2, uint64_t value3)
+{
+    int what = operation & 0x7f, private_memory = operation & 128;
+    if (what == 0 || what == 9) { /* FUTEX_WAIT, FUTEX_WAIT_BITSET */
+        struct timespec wait, *limit = NULL;
+        if (*(volatile int *)address != (int)value) return -11;
+        if (timeout) {
+            wait.tv_sec = ((const int64_t *)timeout)[0]; wait.tv_nsec = ((const int64_t *)timeout)[1];
+            if (what == 9) { /* until a time, not for a time */
+                struct timespec now;
+                clock_gettime(operation & 256 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+                wait.tv_sec -= now.tv_sec; wait.tv_nsec -= now.tv_nsec;
+                if (wait.tv_nsec < 0) { wait.tv_nsec += 1000000000; wait.tv_sec--; }
+                if (wait.tv_sec < 0) return -110;
+            }
+            limit = &wait;
+        }
+        long r = sys6(454, (long)address, private_memory ? 15 : 11, (long)(uint32_t)value, limit ? (long)sizeof wait : 0, (long)limit, 0);
+        return r < 0 ? -lx_errno((int)-r) : 0;
+    }
+    if (what == 1 || what == 10) { sys6(454, (long)address, private_memory ? 16 : 3, value > 0x7fffffff ? 0x7fffffff : (long)value, 0, 0, 0); return value ? 1 : 0; }
+    if (what == 3 || what == 4 || what == 5) { /* requeue, wake-op: everybody on both is woken, which is allowed */
+        if (what == 4 && *(volatile int *)address != (int)value3) return -11;
+        sys6(454, (long)address, private_memory ? 16 : 3, 0x7fffffff, 0, 0, 0);
+        if (what == 5) sys6(454, (long)address2, private_memory ? 16 : 3, 0x7fffffff, 0, 0, 0);
+        return 1;
+    }
+    return -38;
+}
+/* A thread of the program ends (others go on): whoever waits for it is told, as Linux does. */
+static void thread_end(void)
+{
+    struct thread *thread = me();
+    if (thread->clear_tid) {
+        *(volatile int *)thread->clear_tid = 0;
+        sys6(454, (long)thread->clear_tid, 3, 0x7fffffff, 0, 0, 0);
+        sys6(454, (long)thread->clear_tid, 16, 0x7fffffff, 0, 0, 0);
+    }
+    __sync_fetch_and_sub(&thread_count, 1);
+    if (thread == &first_thread) for (;;) { struct timespec nap = {3600, 0}; nanosleep(&nap, NULL); } /* its stack is the process's: it just stops */
+    pthread_exit(NULL);
+}
 static uint32_t ids[6], groups[32]; /* real, effective and saved user; the same for the group; other groups */
 static int ngroups;
 static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -2081,7 +2151,9 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 40: return -22; /* sendfile: the caller then reads and writes */
     case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: case 288: case 299: case 307:
         return lx_socketcall(n, a, b, c, d, e, f);
-    case 60: case 231: lx_exit((int)a); return 0;
+    case 60: if (thread_count > 1) thread_end(); /* one thread of several ends; the last one ends the process */
+        lx_exit((int)a); return 0;
+    case 231: lx_exit((int)a); return 0;
     case 61: { int status = 0; /* wait4 */
         int options = ((int)c & 3) | ((int)c & 8 ? WCONTINUED : 0);
         long pid = sys6(7, (long)(int)a, (long)&status, options, 0, 0, 0);
@@ -2101,8 +2173,11 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 77: return result(ftruncate((int)a, (off_t)b));
     case 285: if (b == 0 && fstat((int)a, &st) == 0 && (uint64_t)st.st_size < c + d) return result(ftruncate((int)a, (off_t)(c + d))); /* fallocate: at least that long */
         return b == 0 ? 0 : -95;
-    case 200: return do_syscall(62, (uint64_t)getpid(), b, 0, 0, 0, 0);  /* tkill: there is one thread */
-    case 234: return do_syscall(62, (uint64_t)getpid(), c, 0, 0, 0, 0);  /* tgkill */
+    case 200: case 234: { uint64_t tid = n == 200 ? a : b; int sig = (int)(n == 200 ? b : c); /* tkill, tgkill */
+        if (!threads_started || (int)tid == my_pid) return do_syscall(62, (uint64_t)getpid(), (uint64_t)sig, 0, 0, 0, 0);
+        if (sig < 0 || sig > 64) return -22;
+        if (sig >= 32 || (sig && !to_bsd[sig])) return 0;
+        return raw(sys3(433, tid, to_bsd[sig], 0)); } /* thr_kill */
     case 79: { /* getcwd */
         if (!root_len) return getcwd((char *)a, b) ? (long)strlen((char *)a) + 1 : -lx_errno(errno);
         if (strlen(gcwd) + 1 > b) return -34;
@@ -2207,11 +2282,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 158: if (a == 0x1002) { guest_fs = b; return 0; } if (a == 0x1003) { *(uint64_t *)b = guest_fs; return 0; } return -22;
     case 161: return -1; /* chroot */
     case 162: sync(); return 0;
-    case 186: case 218: return getpid(); /* gettid, set_tid_address */
+    case 186: return me()->tid;
+    case 218: me()->clear_tid = a; return me()->tid; /* set_tid_address */
     case 201: { time_t now = time(NULL); if (a) *(int64_t *)a = now; return now; }
-    case 202: { int operation = (int)b & 0x7f; /* futex, with one thread: nobody to wait for or wake */
-        if (operation == 0 || operation == 9) return *(int *)a == (int)c ? -110 : -11;
-        return 0; }
+    case 202: return lx_futex(a, (int)b, c, d, e, f);
     case 203: return 0;
     case 204: if (b >= 8) { memset((void *)c, 0, b); *(uint64_t *)c = 1; return 8; } return -22; /* sched_getaffinity: one CPU */
     case 217: return lx_getdents64((int)a, (uint8_t *)b, c);
@@ -2226,17 +2300,66 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     }
 }
 
+/* A new thread of the program: a thread of the PS5's with its own block of runner state and
+ * its own stack for the runner, which starts by loading the registers its maker had after
+ * the call (with 0 as the call's answer, on the stack it was given). */
+#define THREAD_ROOM 0x48000ul /* the block (16 KiB) and the runner's stack (272 KiB) */
+static void *thread_begin(void *argument)
+{
+    struct thread *thread = argument;
+    long tid = 0;
+    set_gs(thread);
+    thread->host = get_fs();
+    sys3(432, &tid, 0, 0); /* thr_self */
+    thread->tid = (int)tid;
+    if (thread->set_parent) *(int *)thread->set_parent = thread->tid;
+    if (thread->set_child) *(int *)thread->set_child = thread->tid;
+    set_blocked(thread->mask);
+    thread->started = 1;
+    set_fs(thread->guest);
+    __asm__ volatile("jmp thread_resume");
+    __builtin_unreachable();
+}
+static long lx_thread(uint64_t flags, uint64_t stack, int *parent_tid, int *child_tid, uint64_t tls, uint64_t *context)
+{
+    pthread_attr_t attributes;
+    pthread_t made;
+    struct thread *thread = mmap(NULL, THREAD_ROOM, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (thread == MAP_FAILED) return -12;
+    memcpy(thread->context, context, sizeof thread->context);
+    thread->context[R_RAX] = 0; thread->context[R_RSP] = stack;
+    memcpy(thread->vectors, fpu_state, 512);
+    thread->guest = flags & 0x80000 ? tls : guest_fs;
+    thread->mask = blocked;
+    thread->set_parent = flags & 0x00100000 ? (uint64_t)parent_tid : 0;
+    thread->set_child = flags & 0x01000000 ? (uint64_t)child_tid : 0;
+    thread->clear_tid = flags & 0x00200000 ? (uint64_t)child_tid : 0;
+    thread->stack_top = (uint8_t *)thread + THREAD_ROOM - 64;
+    threads_started = 1;
+    __sync_fetch_and_add(&thread_count, 1);
+    if (pthread_attr_init(&attributes) != 0 || pthread_attr_setstack(&attributes, (uint8_t *)thread + 0x4000, THREAD_ROOM - 0x4000) != 0 ||
+        pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED) != 0 || pthread_create(&made, &attributes, thread_begin, thread) != 0) {
+        __sync_fetch_and_sub(&thread_count, 1);
+        munmap(thread, THREAD_ROOM);
+        return -11;
+    }
+    while (!thread->started) sys3(331, 0, 0, 0);
+    return thread->tid;
+}
+
 /* fork, and the forms of clone that mean "another process". The child continues after the
  * system call with 0, on the stack it was given if it was given one. */
 static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_tid, uint64_t tls, uint64_t *context)
 {
-    if (flags & 0x10000) { if (trace) say("[lxrun: threads are not provided]\n"); return -38; }
+    if (flags & 0x10000) return lx_thread(flags, stack, parent_tid, child_tid, tls, context);
     fflush(NULL);
+    lock_tables(); /* no other thread is half-way through a table when the copy is made */
     struct thread *thread = me();
     pid_t pid = fork();
-    if (pid < 0) return -lx_errno(errno);
+    if (pid < 0) { unlock_tables(); return -lx_errno(errno); }
     if (pid == 0) {
         set_gs(thread); /* the child is this thread alone */
+        tables_busy = 0; thread_count = 1; thread->tid = getpid();
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
         collected_signals = 1; caught_bsd = 0;
@@ -2247,6 +2370,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
         if ((flags & 0x01000000) && child_tid) *child_tid = my_pid;
         return 0;
     }
+    unlock_tables();
     if ((flags & 0x00100000) && parent_tid) *parent_tid = pid;
     return pid;
 }
@@ -2274,7 +2398,14 @@ static void step(uint64_t *context, uint64_t again)
     case 56: answer = lx_fork(a, b, (int *)c, (int *)d, e, context); break;
     case 435: answer = -38; break; /* clone3: the C library then uses clone */
     case 59: answer = lx_exec((const char *)a, (char *const *)b, (char *const *)c); break;
-    default: answer = do_syscall(number, a, b, c, d, e, f);
+    default: {
+        static const uint8_t may_wait[] = {0, 1, 7, 17, 18, 19, 20, 23, 35, 42, 43, 44, 45, 46, 47, 61, 62, 200, 202, 230, 234};
+        int waits = number == 270 || number == 271 || number == 288 || number == 295 || number == 296 || number == 299 || number == 307 || number == 60 || number == 231;
+        for (unsigned i = 0; i < sizeof may_wait && !waits; i++) waits = number == may_wait[i];
+        if (!waits) lock_tables();
+        answer = do_syscall(number, a, b, c, d, e, f);
+        if (!waits) unlock_tables();
+    }
     }
     if (trace > 1) say(" = %ld]\n", answer);
     context[R_RAX] = (uint64_t)answer;
@@ -2773,6 +2904,7 @@ int main(int argc, char **argv)
     first_thread.stack_top = thunk_stack + sizeof thunk_stack - 64;
     set_gs(&first_thread);
     first_thread.host = first_thread.guest = get_fs();
+    first_thread.tid = getpid();
     trace = getenv("LXRUN_TRACE") != NULL;
     int arg = 1;
     for (; arg < argc && argv[arg][0] == '-' && argv[arg][1]; arg++) {
