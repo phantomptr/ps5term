@@ -1637,7 +1637,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             PS5TERM_FETCH("tailscaled", "tailscale", "Tailscale (about 30 MB)")
             "s=/run/tailscale/tailscaled.sock; mkdir -p /run/tailscale /var/lib/tailscale /var/log; "
             // Its process number is kept in a file: there is no list of processes to search.
-            "if [ \"$1\" = stop ]; then kill \"$(cat /run/tailscale/pid 2>/dev/null)\" 2>/dev/null && echo 'Tailscale is stopped' || echo 'Tailscale was not running'; rm -f /run/tailscale/pid; exit 0; fi; "
+            "if [ \"$1\" = stop ]; then n=$(cat /run/tailscale/pid 2>/dev/null); "
+            "[ -n \"$n\" ] && kill \"$n\" 2>/dev/null && echo 'Tailscale is stopped' || echo 'Tailscale was not running'; "
+            "rm -f /run/tailscale/pid; exit 0; fi; "
             // Running if it answers at all: "Logged out" is an answer.
             "o=$(tailscale --socket=$s status 2>&1) || case \"$o\" in "
             "*'Logged out'*|*stopped*|*NeedsLogin*) ;; "
@@ -1807,8 +1809,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 "${f#/ps5} is already there\"; exit 1; }; cd \"$r\"; "
                 "echo \"Packing $1 into ${f#/ps5}\"; "
                 // Not this console's Tailscale identity, nor what a restart makes again.
-                "tar czf \"$f\" --exclude ./var/lib/tailscale --exclude ./run --exclude ./tmp "
-                "--exclude ./var/log/tailscaled.log .; "
+                // nor the place the PS5's own files show through.
+                "tar czf \"$f\" --exclude ./ps5 --exclude ./var/lib/tailscale --exclude './run/*' "
+                "--exclude './tmp/*' --exclude ./var/log/tailscaled.log .; "
                 "ls -l \"$f\" | awk '{print $5 \" bytes\"}'";
             static char file[1100], zero[] = "sh";
             const bool exporting = argv[1][2] == 'e';

@@ -3477,6 +3477,8 @@ static int unpack_entry(const struct tar_entry *entry, void *unused)
     char guest[PATHN], host[PATHN];
     (void)unused;
     if (entry->type == '3' || entry->type == '4' || entry->type == '6') return 0; /* devices and pipes: the runner provides the ones programs use */
+    { const char *name = entry->path[0] == '.' && entry->path[1] == '/' ? entry->path + 2 : entry->path;
+      if (!strncmp(name, "ps5", 3) && (!name[3] || name[3] == '/')) return 0; } /* where the PS5's own files show through: never part of a system */
     if (snprintf(guest, sizeof guest, "/%s", entry->path[0] == '.' && entry->path[1] == '/' ? entry->path + 2 : entry->path) < (int)sizeof guest && device_kind(guest) != FD_PLAIN) return 0; /* a file standing where one of those is */
     if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { not_written(entry, "its path cannot be followed"); return 0; }
     if (!strcmp(host, root)) return 0; /* "./" itself */
