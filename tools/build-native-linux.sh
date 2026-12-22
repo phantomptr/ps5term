@@ -14,4 +14,6 @@ export PS5_PAYLOAD_SDK="$sdk"
 # The smallest test input: a Linux program with no library.
 "${HOST_CC:-clang-18}" --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,--build-id=none \
     -o "$out/hello" "$root/tooling/native-linux/hello.S"
-sha256sum "$out/lxrun.elf" "$out/hello"
+"${HOST_CC:-clang-18}" --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,--build-id=none \
+    -o "$out/vectors" "$root/tooling/native-linux/vectors.S"
+sha256sum "$out/lxrun.elf" "$out/hello" "$out/vectors"
