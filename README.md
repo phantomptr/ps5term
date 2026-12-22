@@ -46,7 +46,7 @@
   [docs/PS5_PROGRAMS.md](docs/PS5_PROGRAMS.md).
 - **Linux programs on the PS5's own CPU (experimental)**: `lx --install` fetches Alpine Linux
   for x86-64, `lx` opens its shell and `lx apk add python3` runs one command; `lx --install
-  ubuntu` or `debian` adds those, opened with `lx --in ubuntu`. No emulator is involved, so
+  ubuntu`, `debian` or `fedora` adds those, opened with `lx --in ubuntu`. No emulator is involved, so
   it is much faster than the built-in Linux below; it needs the same ELF loader as `run`,
   and has been tried on one console only. See
   [tooling/native-linux/README.md](tooling/native-linux/README.md).

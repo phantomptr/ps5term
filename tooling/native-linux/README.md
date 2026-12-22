@@ -13,6 +13,7 @@ In PS5Term's own shell (the `1 console` tab) the `lx` command does the wiring:
 /data$ lx apk add python3    one command
 /data$ lx --install ubuntu   Ubuntu Base 24.04 (about 30 MB)
 /data$ lx --install debian   Debian 13 (about 30 MB; fetched with Alpine's tools, so Alpine first)
+/data$ lx --install fedora   Fedora 43 (about 66 MB; also needs Alpine first)
 /data$ lx --in ubuntu        that system's shell; lx --in ubuntu apt-get update for one command
 ```
 
@@ -48,10 +49,12 @@ Alpine Linux 3.25.1:
   thread pool hashing, threads writing files at once, threads starting other programs, a
   socket pair between threads, timed waits.
 
-Debian 13 and Ubuntu 24.04 (their C library is glibc):
+Debian 13, Ubuntu 24.04 and Fedora 43 (their C library is glibc):
 
-- `apt-get update` with its signature checks, and `apt-get install` of packages with their
-  set-up scripts (`file`, `python3-minimal`). Python with a thread there.
+- Debian and Ubuntu: `apt-get update` with its signature checks, and `apt-get install` of
+  packages with their set-up scripts (`file`, `python3-minimal`). Python with a thread there.
+- Fedora: `bash`, `rpm -q`, and `dnf install file` (a download, an upgrade of one package and
+  an install of another).
 
 Speed on that console, timed in whole seconds from inside the system:
 
@@ -63,7 +66,7 @@ Speed on that console, timed in whole seconds from inside the system:
 | SHA-256 of 1000 MB through a pipe | 9 s |
 | Starting a program (`/bin/true`, 1000 times from a shell) | 6 s: about 6 ms each |
 
-Not tried: anything graphical or running for hours; other firmware; other consoles; Fedora.
+Not tried: anything graphical or running for hours; other firmware; other consoles.
 
 ## What does not work, or not as on Linux
 
@@ -85,8 +88,8 @@ Not tried: anything graphical or running for hours; other firmware; other consol
   PS5 user the program runs as, and owner changes are accepted but not kept.
 - **`/proc` and `/sys`** are empty, so `ps`, `top` and anything reading them show nothing.
 - **Memory mapped from a file is a copy**: changes are not written back to the file.
-- **Fedora** has not been tried. `lx` knows Alpine, Ubuntu and Debian; any other system's
-  root archive can be unpacked with `lxrun -i FILE.tar.gz ROOT` and started with `-r ROOT`.
+- **Other systems.** `lx` knows Alpine, Ubuntu, Debian and Fedora; any other system's root
+  archive can be unpacked with `lxrun -i FILE.tar.gz ROOT` and started with `-r ROOT`.
 - A program that makes code at run time (a JIT) in a process started by another may not run.
 
 ## How it works

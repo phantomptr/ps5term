@@ -1431,7 +1431,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "  native Linux: lx --install fetches Alpine Linux (x86-64); lx opens its shell,\n"
             "          lx COMMAND runs one command. It runs on the PS5's own CPU (experimental;\n"
             "          needs the ELF loader too). The PS5's files are under /ps5 there.\n"
-            "          Also: lx --install ubuntu|debian, then lx --in NAME [COMMAND].\n"
+            "          Also: lx --install ubuntu|debian|fedora, then lx --in NAME [COMMAND].\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
             "Redirect: > file, >> file, < file, 2> file, 2>&1\n"
             "Wildcards: final filename * and ?; quote literal patterns; Linux has full globbing\n"
@@ -1550,6 +1550,22 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "tar xzf $t -C $d; rm -f $t; "
             "[ -s $d/etc/resolv.conf ] || printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > "
             "$d/etc/resolv.conf; echo 'Debian is installed. Open it with: lx --in debian'";
+        // Fedora publishes a container image: an archive holding the root archive (SHA-256 from
+        // its CHECKSUM file).
+        static char fedora_script[] =
+            "set -e; d=/ps5/data/ps5term/native/fedora; t=/tmp/fedora.oci.tar.xz; "
+            "echo 'Fetching Fedora 43 (x86-64), about 66 MB'; rm -rf /tmp/fedora-oci; "
+            "wget -q -O $t https://dl.fedoraproject.org/pub/fedora/linux/releases/43/Container/"
+            "x86_64/images/Fedora-Container-Base-Generic-43-1.6.x86_64.oci.tar.xz; "
+            "echo '58a22f76ca2bfa60ba2d14d8965c10ef023b81f6cad674514d509132f34c3139  '$t | "
+            "sha256sum -c -s || { echo 'The file fetched is not the published one; nothing was "
+            "unpacked'; rm -f $t; exit 1; }; "
+            "echo 'Checked: SHA-256 matches'; echo \"Unpacking into ${d#/ps5}\"; "
+            "mkdir /tmp/fedora-oci; tar xJf $t -C /tmp/fedora-oci; rm -f $t; mkdir -p $d; "
+            "tar xzf $(ls -S /tmp/fedora-oci/blobs/sha256/* | head -1) -C $d; "
+            "rm -rf /tmp/fedora-oci; "
+            "[ -s $d/etc/resolv.conf ] || printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > "
+            "$d/etc/resolv.conf; echo 'Fedora is installed. Open it with: lx --in fedora'";
         static char root[64];
         if (!install_native_runner(runner))
         {
@@ -1559,7 +1575,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         const auto known = [](const char *name)
         {
             return std::strcmp(name, "alpine") == 0 || std::strcmp(name, "ubuntu") == 0 ||
-                   std::strcmp(name, "debian") == 0;
+                   std::strcmp(name, "debian") == 0 || std::strcmp(name, "fedora") == 0;
         };
         const auto installed = [](const char *name)
         {
@@ -1579,7 +1595,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         {
             if (argc > 3 || (argc == 3 && !known(argv[2])))
             {
-                usage("lx --install [alpine|ubuntu|debian]");
+                usage("lx --install [alpine|ubuntu|debian|fedora]");
                 return;
             }
             if (argc == 3)
@@ -1594,12 +1610,13 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             ::mkdir("/data/ps5term/native", 0777);
             ::chmod("/data/ps5term/native", 0777); // Written by the runner, which is another user.
             std::snprintf(root, sizeof root, "/data/ps5term/native/%s", system);
-            if (std::strcmp(system, "debian") == 0)
+            const bool fedora = std::strcmp(system, "fedora") == 0;
+            if (fedora || std::strcmp(system, "debian") == 0)
             {
                 if (!installed("alpine"))
                 {
-                    diagnostic("lx: Debian is fetched with Alpine's tools. Run lx --install "
-                               "first, then lx --install debian.\n",
+                    diagnostic("lx: that system is fetched with Alpine's tools. Run lx --install "
+                               "first, then lx --install NAME again.\n",
                                1);
                     return;
                 }
@@ -1607,7 +1624,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 words[static_cast<std::size_t>(count++)] = alpine_root;
                 words[static_cast<std::size_t>(count++)] = shell;
                 words[static_cast<std::size_t>(count++)] = command_flag;
-                words[static_cast<std::size_t>(count++)] = debian_script;
+                words[static_cast<std::size_t>(count++)] = fedora ? fedora_script : debian_script;
             }
             else
             {
@@ -1624,7 +1641,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             {
                 if (argc < 3 || !known(argv[2]))
                 {
-                    usage("lx --in alpine|ubuntu|debian [COMMAND]");
+                    usage("lx --in alpine|ubuntu|debian|fedora [COMMAND]");
                     return;
                 }
                 system = argv[2];
