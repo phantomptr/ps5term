@@ -222,7 +222,9 @@ static uint16_t line_held;
 static void type(uint32_t lflag, uint32_t iflag, const char *keys, size_t size)
 {
     static const uint8_t cc[19] = {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22};
-    struct linedisc line = {iflag, LD_OPOST | LD_ONLCR, lflag, cc, line_typed, &line_held, sizeof line_typed, NULL, to_reader, to_echo, to_signal};
+    struct linedisc line = {iflag,      LD_OPOST | LD_ONLCR, lflag, cc,        line_typed,
+                            &line_held, sizeof line_typed,   NULL,  to_reader, to_echo,
+                            to_signal};
     memset(&seen, 0, sizeof seen);
     linedisc_input(&line, (const uint8_t *)keys, size);
 }
@@ -233,7 +235,8 @@ static void terminal_lines(void)
 {
     const uint32_t cooked = LD_ISIG | LD_ICANON | LD_ECHO | LD_ECHOE | LD_ECHOCTL | LD_IEXTEN;
     line_held = 0;
-    TYPE(cooked, LD_ICRNL, "abc\177d\r"); /* a line, with one character taken back; Enter is a carriage return */
+    TYPE(cooked, LD_ICRNL,
+         "abc\177d\r"); /* a line, with one character taken back; Enter is a carriage return */
     assert(READ_IS("abd\n") && ECHO_IS("abc\b \bd\r\n") && line_held == 0);
     TYPE(cooked, LD_ICRNL, "half"); /* nothing is read until the line ends */
     assert(seen.nread == 0 && ECHO_IS("half") && line_held == 4);
@@ -247,11 +250,14 @@ static void terminal_lines(void)
     assert(READ_IS("a\n"));
     TYPE(cooked, 0, "\001\n"); /* a control character is shown as ^A, and read as itself */
     assert(READ_IS("\001\n") && ECHO_IS("^A\r\n"));
-    TYPE(cooked, 0, "typed\003"); /* Ctrl+C: a signal, sent before its echo; what was typed is dropped */
-    assert(seen.nsignals == 1 && seen.signals[0] == 2 && seen.nread == 0 && line_held == 0 && seen.echo_at_signal == 5 && seen.necho == 7);
+    TYPE(cooked, 0,
+         "typed\003"); /* Ctrl+C: a signal, sent before its echo; what was typed is dropped */
+    assert(seen.nsignals == 1 && seen.signals[0] == 2 && seen.nread == 0 && line_held == 0 &&
+           seen.echo_at_signal == 5 && seen.necho == 7);
     TYPE(cooked, 0, "\034\032");
     assert(seen.nsignals == 2 && seen.signals[0] == 3 && seen.signals[1] == 20);
-    TYPE(cooked, 0, "\004"); /* Ctrl+D with nothing typed: the mark the reading side turns into "end" */
+    TYPE(cooked, 0,
+         "\004"); /* Ctrl+D with nothing typed: the mark the reading side turns into "end" */
     assert(READ_IS("\004") && seen.necho == 0);
     TYPE(cooked, 0, "part\004"); /* ...with something typed: that, without a line end */
     assert(READ_IS("part") && line_held == 0);
@@ -270,12 +276,14 @@ static void terminal_lines(void)
     assert(READ_IS("ab"));
     TYPE(0, LD_INLCR | LD_ISTRIP, "\n\341");
     assert(READ_IS("\ra"));
-    /* a line longer than there is room for: cut, but it still ends, and nothing is written past the room */
+    /* a line longer than there is room for: cut, but it still ends, and nothing is written past the
+     * room */
     char longer[200];
     memset(longer, 'z', sizeof longer);
     longer[sizeof longer - 1] = '\n';
     type(cooked, 0, longer, sizeof longer);
-    assert(seen.nread == sizeof line_typed && seen.read[seen.nread - 1] == '\n' && seen.read[0] == 'z' && line_held == 0);
+    assert(seen.nread == sizeof line_typed && seen.read[seen.nread - 1] == '\n' &&
+           seen.read[0] == 'z' && line_held == 0);
     /* more single keys at once than the batch holds */
     static char many[3000];
     memset(many, 'k', sizeof many);
@@ -288,6 +296,7 @@ int main(void)
     lengths();
     unpack();
     terminal_lines();
-    puts("PASS: instruction lengths; SHA-256, gzip and tar; terminal line editing, for the native Linux runner");
+    puts("PASS: instruction lengths; SHA-256, gzip and tar; terminal line editing, for the native "
+         "Linux runner");
     return 0;
 }

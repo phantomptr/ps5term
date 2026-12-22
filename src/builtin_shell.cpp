@@ -1662,8 +1662,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             const bool port = cmd == "web" || cmd == "mosh";
             if (port && (argc > 2 || (argc == 2 &&
                                       (std::strspn(argv[1], "0123456789") != std::strlen(argv[1]) ||
-                                       std::strlen(argv[1]) > 5 ||
-                                       std::atoi(argv[1]) < 1024 || std::atoi(argv[1]) > 65535))))
+                                       std::strlen(argv[1]) > 5 || std::atoi(argv[1]) < 1024 ||
+                                       std::atoi(argv[1]) > 65535))))
             {
                 usage(cmd == "web" ? "web [PORT]  (1024-65535; 7681 unless given)"
                                    : "mosh [PORT]  (1024-65535; 60001 unless given)");
@@ -1851,11 +1851,10 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             {
                 ::mkdir("/data/ps5term/native", 0777);
                 ::chmod("/data/ps5term/native", 0777);
-                const int needed =
-                    std::snprintf(file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
-                              argv[3][0] == '/' || cwd_[std::strlen(cwd_.data()) - 1] == '/' ? ""
-                                                                                             : "/",
-                              argv[3]);
+                const int needed = std::snprintf(
+                    file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
+                    argv[3][0] == '/' || cwd_[std::strlen(cwd_.data()) - 1] == '/' ? "" : "/",
+                    argv[3]);
                 if (needed < 0 || static_cast<std::size_t>(needed) >= sizeof file)
                 {
                     diagnostic("lx: that file's path is too long\n", 2);
@@ -1934,10 +1933,10 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 diagnostic(std::strcmp(system, "alpine") == 0
                                ? "lx: no Linux system yet. Run: lx --install  (fetches Alpine "
                                  "Linux, about 4 MB)\n"
-                               : known(system)
-                                     ? "lx: that system is not installed. Run: lx --install NAME\n"
-                                     : "lx: no system of that name. lx --import NAME "
-                                       "FILE.tar.gz makes one from a file.\n",
+                           : known(system)
+                               ? "lx: that system is not installed. Run: lx --install NAME\n"
+                               : "lx: no system of that name. lx --import NAME "
+                                 "FILE.tar.gz makes one from a file.\n",
                            1);
                 return;
             }

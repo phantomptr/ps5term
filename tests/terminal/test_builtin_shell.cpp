@@ -116,9 +116,9 @@ int main()
         assert(run(a, "lx --export alpine x.zip").find(".tar.gz") != std::string::npos);
         for (const char *command :
              {"lx --export Bad x.tar.gz", "lx --import -a x.tar.gz", "lx --import a/../b x.tar.gz",
-              "lx --import seventeen-letters x.tar.gz", "lx --export alpine", "lx --in", "lx --in A",
-              "lx --install nosuch", "share a b", "web 1 2", "web 65536", "web 4294968320",
-              "web 80", "mosh -p", "launch A B"})
+              "lx --import seventeen-letters x.tar.gz", "lx --export alpine", "lx --in",
+              "lx --in A", "lx --install nosuch", "share a b", "web 1 2", "web 65536",
+              "web 4294968320", "web 80", "mosh -p", "launch A B"})
             assert(run(a, command).find("usage") != std::string::npos && a.exit_status() == 2);
         assert(run(a, "lx --export alpine x.tar.gz").find("no Linux runner") != std::string::npos);
         assert(run(a, "lx --import work x.tar.gz").find("no Linux runner") != std::string::npos);

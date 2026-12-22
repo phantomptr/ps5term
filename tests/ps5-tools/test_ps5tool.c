@@ -47,9 +47,11 @@ static void kinds(void)
 static void launch_rule(void)
 {
     assert(ps5tool_launch_refusal("PPSA01234", 1, 0) == NULL);
-    /* Anything PS4 about a title refuses it, whatever else is there; so do the console's own apps. */
+    /* Anything PS4 about a title refuses it, whatever else is there; so do the console's own apps.
+     */
     assert(ps5tool_launch_refusal("PPSA01234", 1, 1) != NULL);
-    assert(ps5tool_launch_refusal("CUSA00001", 1, 0) != NULL && ps5tool_launch_refusal("CUSA00001", 1, 1) != NULL);
+    assert(ps5tool_launch_refusal("CUSA00001", 1, 0) != NULL &&
+           ps5tool_launch_refusal("CUSA00001", 1, 1) != NULL);
     assert(strstr(ps5tool_launch_refusal("NPXS40001", 1, 0), "own apps"));
     const char *ps4 = ps5tool_launch_refusal("CUSA00001", 0, 1);
     assert(ps4 && strstr(ps4, "PS4"));
@@ -77,7 +79,7 @@ static void launch_results(void)
 {
     assert(strstr(ps5tool_launch_sentence(0x80020002u), "kernel refused"));
     assert(strstr(ps5tool_launch_sentence(0x8002FFFFu), "kernel refused"));
-    assert(strstr(ps5tool_launch_sentence(0x80940033u), "no homebrew or fake-package"));
+    assert(strstr(ps5tool_launch_sentence(0x80940033u), "no homebrew title"));
     assert(ps5tool_launch_sentence(0x80940034u) == NULL);
     assert(ps5tool_launch_sentence(0x80030001u) == NULL);
     assert(ps5tool_launch_sentence(0xFFFFFFFFu) == NULL);
@@ -157,8 +159,10 @@ static void names(void)
     assert(!name_in(""));
     assert(!name_in("   "));
     assert(!name_in("[\"titleName\",\"no\"]"));
-    /* The second set of control codes (a terminal acts on U+009B as on ESC [) becomes a space too. */
-    assert(!strcmp(name_in("{\"titleName\":\"a\\u009b2Jb\\u0080c\\u00a0d\"}"), "a 2Jb c\xC2\xA0" "d"));
+    /* The second set of control codes (a terminal acts on U+009B as on ESC [) becomes a space too.
+     */
+    assert(!strcmp(name_in("{\"titleName\":\"a\\u009b2Jb\\u0080c\\u00a0d\"}"), "a 2Jb c\xC2\xA0"
+                                                                               "d"));
     assert(!name_in("{\"titleName\":\"bad \\u12"));
     assert(!name_in("{\"titleName\":\"bad \\uZZZZ\"}"));
     /* Text cut off anywhere: never a crash, never a read past the end, and a name only once

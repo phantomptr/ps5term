@@ -1038,9 +1038,11 @@ struct terminal {
     uint32_t iflag, oflag, cflag, lflag; uint8_t line, cc[19]; /* the first 36 bytes are Linux's termios */
     uint16_t rows, columns; int foreground, keys, interrupt_key, newline;
     /* for a pseudo-terminal (see pty_input): */
+    struct { int pid, count; } holders[24]; /* which processes have the slave's end open, and how many descriptors each (see slave_gone) */
+    volatile int holding;
+    int uncounted;        /* more processes than there are places: the hang-up is then not worked out */
     volatile int used, busy;
     int owner;            /* the process that made it: the terminal is there while that one holds the master */
-    volatile int slaves;  /* descriptors of the slave's end, in every process (see slave_gone) */
     uint16_t held;        /* bytes of the line being typed */
     uint8_t typed[1024];
 };
@@ -1071,19 +1073,53 @@ static int fd_terminal(int fd) { return fd_kind(fd) == FD_TERMINAL && term_of(fd
 /* What goes with a descriptor when it is duplicated. */
 static void slave_added(int fd);
 static void fd_copy(int made, int from) { if (made >= 0 && made < 1024 && from >= 0 && from < 1024) { event_peer[made] = event_peer[from]; fd_term[made] = fd_term[from]; timers[made] = timers[from]; slave_added(made); } }
-/* Hang-up. The slave's end of a pseudo-terminal is counted over all processes; when the last
- * descriptor of it goes, the socket is shut, so that whoever reads the master sees the end
- * (as a terminal emulator expects when the shell exits). A process that is killed outright
- * does not get to count down; then the master's holder learns of it as it would of any child. */
-static void slave_added(int fd) { if (fd >= 0 && fd < 1024 && fd_kinds[fd] == FD_TERMINAL && fd_term[fd] && terminals) __sync_fetch_and_add(&terminals[fd_term[fd]].slaves, 1); }
+/* Hang-up. For each pseudo-terminal it is kept which processes have the slave's end open.
+ * When a process lets go of its last descriptor of it and no other live process has one, the
+ * socket is shut, so that whoever reads the master sees the end (as a terminal emulator
+ * expects when the shell exits). A process that was killed is not asked: it is seen to be
+ * gone the next time this is worked out. */
+static struct terminal *slave_terminal(int fd) { return fd >= 0 && fd < 1024 && fd_kinds[fd] == FD_TERMINAL && fd_term[fd] && terminals ? &terminals[fd_term[fd]] : NULL; }
+static void holder_note(struct terminal *t, int pid, int count, int only_if_new)
+{
+    int at = -1, spare = -1;
+    while (__sync_lock_test_and_set(&t->holding, 1)) sys3(331, 0, 0, 0);
+    for (int i = 0; i < 24; i++) { if (t->holders[i].pid == pid) at = i; else if (!t->holders[i].pid && spare < 0) spare = i; }
+    if (at < 0 && spare >= 0) { at = spare; t->holders[at].pid = pid; t->holders[at].count = 0; }
+    else if (at >= 0 && only_if_new) at = -2;
+    if (at >= 0) t->holders[at].count += count; else if (at == -1) t->uncounted = 1;
+    __sync_lock_release(&t->holding);
+}
+static void slave_added(int fd) { struct terminal *t = slave_terminal(fd); if (t) holder_note(t, getpid(), 1, 0); }
 static void slave_gone(int fd)
 {
-    if (fd < 0 || fd >= 1024 || fd_kinds[fd] != FD_TERMINAL || !fd_term[fd] || !terminals) return;
-    if (__sync_sub_and_fetch(&terminals[fd_term[fd]].slaves, 1) == 0) shutdown(fd, SHUT_RDWR);
+    struct terminal *t = slave_terminal(fd);
+    int left = 0, mine = getpid();
+    if (!t) return;
+    while (__sync_lock_test_and_set(&t->holding, 1)) sys3(331, 0, 0, 0);
+    for (int i = 0; i < 24; i++) {
+        if (!t->holders[i].pid) continue;
+        if (t->holders[i].pid == mine) { if (t->holders[i].count > 0) t->holders[i].count--; }
+        else if (kill(t->holders[i].pid, 0) != 0 && errno == ESRCH) t->holders[i].count = 0; /* gone without saying */
+        if (t->holders[i].count <= 0) t->holders[i].pid = 0; else left += t->holders[i].count;
+    }
+    __sync_lock_release(&t->holding);
+    if (!left && !t->uncounted) shutdown(fd, SHUT_RDWR);
 }
-static void slaves_all(int added) /* at fork (a copy of each) and when the process ends */
+static void slaves_leave(void) /* when the process ends */
 {
-    for (int fd = 0; fd <= fd_high && fd < 1024; fd++) { if (added) slave_added(fd); else slave_gone(fd); }
+    for (int fd = 0; fd <= fd_high && fd < 1024; fd++) slave_gone(fd);
+}
+/* A forked process has a copy of each descriptor. Noted by the parent as soon as it knows the
+ * child's number, and by the child itself: whichever is first (the parent may close its own
+ * copies at once, and the child may close or copy its own before the parent gets to run). */
+static void slaves_forked(int pid)
+{
+    for (int number = 1; number < TERMINALS && terminals; number++) {
+        int count = 0;
+        if (!terminals[number].used) continue;
+        for (int fd = 0; fd <= fd_high && fd < 1024; fd++) count += fd_kinds[fd] == FD_TERMINAL && fd_term[fd] == number;
+        if (count) holder_note(&terminals[number], pid, count, 1);
+    }
 }
 /* A hidden descriptor is closed with the last descriptor that uses it. */
 static void peer_release(int fd)
@@ -1168,7 +1204,7 @@ static void terminal_defaults(struct terminal *t)
 {
     static const uint8_t keys[19] = {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22};
     memset(t, 0, __builtin_offsetof(struct terminal, used)); /* not who has it: that is settled by pty_open */
-    t->held = 0; t->slaves = 0;
+    t->held = 0;
     t->iflag = 0x100 | 0x400 | 0x4000; t->oflag = 1 | 4; t->cflag = 0xf | 0x30 | 0x80 | 0x400;
     t->lflag = 1 | 2 | 8 | 0x10 | 0x20 | 0x200 | 0x800 | 0x8000;
     memcpy(t->cc, keys, sizeof keys);
@@ -1494,7 +1530,7 @@ static void sync_action(int lx)
 static void default_action(int bsd)
 {
     if (bsd == SIGCHLD || bsd == SIGURG || bsd == SIGWINCH || bsd == SIGCONT || bsd == SIGIO) return;
-    if (bsd != SIGTSTP && bsd != SIGTTIN && bsd != SIGTTOU && bsd != SIGSTOP) slaves_all(0); /* about to end */
+    if (bsd != SIGTSTP && bsd != SIGTTIN && bsd != SIGTTOU && bsd != SIGSTOP) slaves_leave(); /* about to end */
     terminal_end();
     host_action(bsd, NULL);
     uint32_t none[4] = {0, 0, 0, 0};
@@ -1732,7 +1768,7 @@ static void on_fault(int sig, void *info, uint64_t *context)
     static volatile int reporting; /* a fault while reading the crashed program's memory for the report: no second report */
     if (__sync_lock_test_and_set(&reporting, 1)) { terminal_end(); _exit(128 + sig); }
     crash_report(sig, lx, context, address);
-    slaves_all(0);
+    slaves_leave();
     terminal_end();
     _exit(128 + sig);
 }
@@ -2398,7 +2434,7 @@ static void lx_exit(int code)
         line[size++] = '\n';
         write(exit_log, line, (size_t)size);
     }
-    slaves_all(0);
+    slaves_leave();
     terminal_end();
     set_fs(host_fs);
     fflush(NULL);
@@ -3120,7 +3156,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
     if (pid == 0) {
         set_gs(thread); /* the child is this thread alone */
         tables_busy = 0; thread_count = 1; thread->tid = getpid();
-        slaves_all(1); /* this process holds a copy of each */
+        slaves_forked(getpid());
         for (int fd = 0; fd <= fd_high && fd < 1024; fd++) if (fd_kinds[fd] == FD_TIMER) fd_kinds[fd] = FD_PLAIN; /* a kqueue is not handed down: those numbers are free here */
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
@@ -3132,6 +3168,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
         if ((flags & 0x01000000) && child_tid) *child_tid = my_pid;
         return 0;
     }
+    slaves_forked(pid);
     unlock_tables();
     if ((flags & 0x00100000) && parent_tid) *parent_tid = pid;
     return pid;
