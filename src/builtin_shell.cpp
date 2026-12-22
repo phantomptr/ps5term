@@ -1314,13 +1314,32 @@ void BuiltinShell::hash_step() noexcept
 // ---- Command dispatch ----
 namespace
 {
-// The runner for Linux programs (`lx`) is copied from the app to where a loader-started
-// program can be read from, whenever the app's copy differs. False if this build has none.
+// A PS5 program that comes with the app (the runner for Linux programs, the titles tool) is
+// copied to where a loader-started program can be read from, whenever the app's copy
+// differs. False if this build has none.
+bool install_app_program(const char *name, const char *target) noexcept;
 bool install_native_runner(const char *target) noexcept
 {
+    return install_app_program("lxrun.elf", target);
+}
+// A name for an installed Linux system: short, lower-case letters, digits and dashes.
+bool system_name(const char *name) noexcept
+{
+    std::size_t length = 0;
+    for (; name[length]; ++length)
+        if (!((name[length] >= 'a' && name[length] <= 'z') ||
+              (name[length] >= '0' && name[length] <= '9') || (name[length] == '-' && length)))
+            return false;
+    return length >= 1 && length <= 16;
+}
+bool install_app_program(const char *name, const char *target) noexcept
+{
 #if defined(__PROSPERO__)
-    const int source = ::open("/app0/assets/backend/lxrun.elf", O_RDONLY | O_CLOEXEC);
+    char packaged[96];
+    std::snprintf(packaged, sizeof packaged, "/app0/assets/backend/%s", name);
+    const int source = ::open(packaged, O_RDONLY | O_CLOEXEC);
 #else
+    (void)name;
     const int source = -1; // Host builds have no PS5 program to hand out.
 #endif
     struct stat from
@@ -1431,7 +1450,13 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "  native Linux: lx --install fetches Alpine Linux (x86-64); lx opens its shell,\n"
             "          lx COMMAND runs one command. It runs on the PS5's own CPU (experimental;\n"
             "          needs the ELF loader too). The PS5's files are under /ps5 there.\n"
-            "          Also: lx --install ubuntu|debian|fedora, then lx --in NAME [COMMAND].\n"
+            "          Also: lx --install ubuntu|debian|fedora, then lx --in NAME [COMMAND];\n"
+            "          lx --export NAME FILE.tar.gz and lx --import NAME FILE.tar.gz.\n"
+            "  from that Linux (each fetched on first use): bash [ARGS]; web [PORT] a\n"
+            "          terminal in a browser; share [FOLDER] the folder as a network drive\n"
+            "          (WebDAV); mosh [PORT]; tailscale [ARGS] (tailscale up to sign in)\n"
+            "  titles: games --all lists every installed title (games: those this app can\n"
+            "          see without a loader); launch TITLEID starts a PS5 title\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
             "Redirect: > file, >> file, < file, 2> file, 2>&1\n"
             "Wildcards: final filename * and ?; quote literal patterns; Linux has full globbing\n"
@@ -1529,6 +1554,120 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         finish();
         return;
     }
+    // Commands that are a program from the Alpine system `lx` installs, started with what it
+    // needs: each fetches its package the first time.
+    {
+        static char run_word[] = "run", runner[] = "/data/ps5term/bin/lxrun.elf",
+                    root_flag[] = "-r", alpine_root[] = "/data/ps5term/native/alpine",
+                    shell[] = "/bin/sh", command_flag[] = "-c", zero[] = "sh";
+        // The address the console is reached at, and a password made for this one start.
+        #define PS5TERM_ADDRESS "a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1); "
+        #define PS5TERM_PASSWORD "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
+        static char web_script[] =
+            "set -e; command -v ttyd >/dev/null || { echo 'Fetching the web terminal (ttyd), "
+            "once'; apk add -q ttyd; }; " PS5TERM_ADDRESS PS5TERM_PASSWORD
+            "echo \"Web terminal: http://$a:${1:-7681}\"; echo \"User: ps5   Password: $p\"; "
+            "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
+            "exec ttyd -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l 2>/dev/null";
+        static char mosh_script[] =
+            "set -e; command -v mosh-server >/dev/null || { echo 'Fetching Mosh, once'; "
+            "apk add -q mosh; }; " PS5TERM_ADDRESS
+            "set -- $(mosh-server new -p \"${1:-60001}\" -- sh -l 2>/dev/null | grep 'MOSH "
+            "CONNECT'); [ -n \"$4\" ] || { echo 'mosh: the server did not start'; exit 1; }; "
+            "echo 'On your computer (with mosh installed), within a minute:'; "
+            "echo \"  MOSH_KEY=$4 mosh-client $a $3\"";
+        static char share_script[] =
+            "set -e; command -v dufs >/dev/null || { echo 'Fetching the file server (dufs), "
+            "once'; apk add -q dufs; }; cd \"${1:-.}\" 2>/dev/null || { echo \"share: $1: no "
+            "such folder\"; exit 1; }; " PS5TERM_ADDRESS PS5TERM_PASSWORD
+            "d=$(pwd); echo \"Sharing ${d#/ps5} (WebDAV): http://$a:8080\"; "
+            "echo \"User: ps5   Password: $p\"; echo 'Finder: Go, Connect to Server. Windows: "
+            "Map network drive.'; echo 'Not encrypted: for your own network only. Ctrl+C here "
+            "stops it.'; exec dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null 2>&1";
+        static char tailscale_script[] =
+            "set -e; command -v tailscaled >/dev/null || { echo 'Fetching Tailscale, once "
+            "(about 30 MB)'; apk add -q tailscale; }; s=/run/tailscale/tailscaled.sock; "
+            "mkdir -p /run/tailscale /var/lib/tailscale /var/log; "
+            "if tailscale --socket=$s status 2>&1 | grep -q 'appear to be running'; then "
+            "tailscaled --tun=userspace-networking --socks5-server=localhost:1055 "
+            "--state=/var/lib/tailscale/tailscaled.state --socket=$s "
+            ">/var/log/tailscaled.log 2>&1 & sleep 6; fi; "
+            "[ $# -gt 0 ] || set -- status; exec tailscale --socket=$s \"$@\"";
+        static char bash_script[] =
+            "command -v bash >/dev/null || { echo 'Fetching Bash, once'; apk add -q bash || "
+            "exit 1; }; exec bash \"$@\"";
+        #undef PS5TERM_ADDRESS
+        #undef PS5TERM_PASSWORD
+        char *script = cmd == "web"         ? web_script
+                       : cmd == "mosh"      ? mosh_script
+                       : cmd == "share"     ? share_script
+                       : cmd == "tailscale" ? tailscale_script
+                       : cmd == "bash"      ? bash_script
+                                            : nullptr;
+        if (script)
+        {
+            const bool port = cmd == "web" || cmd == "mosh";
+            if (port && (argc > 2 || (argc == 2 && (std::strspn(argv[1], "0123456789") !=
+                                                        std::strlen(argv[1]) ||
+                                                    std::atoi(argv[1]) < 1024 ||
+                                                    std::atoi(argv[1]) > 65535))))
+            {
+                usage(cmd == "web" ? "web [PORT]  (1024-65535; 7681 unless given)"
+                                   : "mosh [PORT]  (1024-65535; 60001 unless given)");
+                return;
+            }
+            if (cmd == "share" && argc > 2)
+            {
+                usage("share [FOLDER]");
+                return;
+            }
+            if (!install_native_runner(runner))
+            {
+                diagnostic("this build has no Linux runner\n", 1);
+                return;
+            }
+            struct stat st
+            {
+            };
+            if (::stat("/data/ps5term/native/alpine/etc", &st) != 0)
+            {
+                diagnostic("This uses the Linux system that lx installs. Run: lx --install  "
+                           "(fetches Alpine Linux, about 4 MB)\n",
+                           1);
+                return;
+            }
+            std::array<char *, 40> words{};
+            int count = 0;
+            for (char *word : {run_word, runner, root_flag, alpine_root, shell, command_flag,
+                               script, zero})
+                words[static_cast<std::size_t>(count++)] = word;
+            for (int i = 1; i < argc && count < 38; ++i)
+                words[static_cast<std::size_t>(count++)] = argv[i];
+            execute_command(count, words.data());
+            return;
+        }
+    }
+    if (cmd == "games" || cmd == "launch")
+    {
+        // The titles tool is a PS5 program of its own: started by the loader, it sees the
+        // internal drive's titles, which this app's sandbox hides, and may start one.
+        static char run_word[] = "run", tool[] = "/data/ps5term/bin/ps5tool.elf",
+                    list_word[] = "games";
+        if (cmd == "launch" && argc != 2)
+        {
+            usage("launch TITLEID  (a PS5 title; games --all lists them)");
+            return;
+        }
+        if (!install_app_program("ps5tool.elf", tool))
+        {
+            diagnostic("this build has no titles tool\n", 1);
+            return;
+        }
+        std::array<char *, 4> words{run_word, tool, cmd == "games" ? list_word : argv[0],
+                                    cmd == "games" ? nullptr : argv[1]};
+        execute_command(cmd == "games" ? 3 : 4, words.data());
+        return;
+    }
     if (cmd == "lx")
     {
         // Linux programs on the PS5's own CPU: the runner is a PS5 program, started as `run`
@@ -1572,7 +1711,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             diagnostic("lx: this build has no Linux runner\n", 1);
             return;
         }
-        const auto known = [](const char *name)
+        const auto known = [](const char *name) // The systems lx can fetch.
         {
             return std::strcmp(name, "alpine") == 0 || std::strcmp(name, "ubuntu") == 0 ||
                    std::strcmp(name, "debian") == 0 || std::strcmp(name, "fedora") == 0;
@@ -1591,6 +1730,61 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         const char *system = "alpine";
         words[static_cast<std::size_t>(count++)] = run_word;
         words[static_cast<std::size_t>(count++)] = runner;
+        if (argc >= 2 && (std::strcmp(argv[1], "--export") == 0 ||
+                          std::strcmp(argv[1], "--import") == 0))
+        {
+            // One file holds a whole system: made by Alpine's tar (links and all), and read
+            // back by the runner itself, so it can go to another console or a PC.
+            static char export_script[] =
+                "set -e; case \"$2\" in /*) f=\"/ps5$2\";; *) f=\"$PWD/$2\";; esac; "
+                "cd \"/ps5/data/ps5term/native/$1\"; echo \"Packing $1 into ${f#/ps5}\"; "
+                "tar czf \"$f\" .; ls -l \"$f\" | awk '{print $5 \" bytes\"}'";
+            static char file[1100], zero[] = "sh";
+            const bool exporting = argv[1][2] == 'e';
+            if (argc != 4 || !system_name(argv[2]))
+            {
+                usage(exporting ? "lx --export NAME FILE.tar.gz" : "lx --import NAME FILE.tar.gz");
+                return;
+            }
+            const std::size_t length = std::strlen(argv[3]);
+            if (length < 8 || std::strcmp(argv[3] + length - 7, ".tar.gz") != 0)
+            {
+                diagnostic("lx: the file's name must end in .tar.gz\n", 2);
+                return;
+            }
+            if (exporting != installed(argv[2]))
+            {
+                diagnostic(exporting ? "lx: that system is not installed\n"
+                                     : "lx: a system of that name is already there\n",
+                           1);
+                return;
+            }
+            if (exporting)
+            {
+                if (!installed("alpine"))
+                {
+                    diagnostic("lx: packing uses Alpine's tools. Run lx --install first.\n", 1);
+                    return;
+                }
+                for (char *word : {root_flag, alpine_root, shell, command_flag, export_script,
+                                   zero, argv[2], argv[3]})
+                    words[static_cast<std::size_t>(count++)] = word;
+            }
+            else
+            {
+                ::mkdir("/data/ps5term/native", 0777);
+                ::chmod("/data/ps5term/native", 0777);
+                std::snprintf(file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
+                              argv[3][0] == '/' || cwd_[std::strlen(cwd_.data()) - 1] == '/' ? ""
+                                                                                            : "/",
+                              argv[3]);
+                std::snprintf(root, sizeof root, "/data/ps5term/native/%s", argv[2]);
+                for (char *word : {install_flag, file, root})
+                    words[static_cast<std::size_t>(count++)] = word;
+            }
+            execute_command(count, words.data());
+            return;
+        }
         if (argc >= 2 && std::strcmp(argv[1], "--install") == 0)
         {
             if (argc > 3 || (argc == 3 && !known(argv[2])))
@@ -1639,9 +1833,10 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         {
             if (argc >= 2 && std::strcmp(argv[1], "--in") == 0)
             {
-                if (argc < 3 || !known(argv[2]))
+                if (argc < 3 || !system_name(argv[2]))
                 {
-                    usage("lx --in alpine|ubuntu|debian|fedora [COMMAND]");
+                    usage("lx --in NAME [COMMAND]  (alpine, ubuntu, debian, fedora, or one "
+                          "you imported)");
                     return;
                 }
                 system = argv[2];

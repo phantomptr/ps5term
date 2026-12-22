@@ -103,6 +103,17 @@ int main()
         // lx: Linux programs on the PS5's CPU. A host build has no runner to hand out.
         assert(run(a, "lx").find("no Linux runner") != std::string::npos && a.exit_status() == 1);
         assert(run(a, "help").find("lx --install") != std::string::npos);
+        // The commands that come from that Linux, and the titles tool: no runner on a host.
+        for (const char *command : {"web", "mosh", "share", "tailscale status", "bash -c true"})
+            assert(run(a, command).find("no Linux runner") != std::string::npos &&
+                   a.exit_status() == 1);
+        assert(run(a, "web 80").find("usage") != std::string::npos);
+        assert(run(a, "mosh x").find("usage") != std::string::npos);
+        assert(run(a, "launch").find("usage") != std::string::npos);
+        assert(run(a, "launch PPSA00000").find("no titles tool") != std::string::npos);
+        assert(run(a, "games --all").find("no titles tool") != std::string::npos);
+        assert(run(a, "lx --export alpine x.zip").find("no Linux runner") != std::string::npos);
+        assert(run(a, "help").find("share [FOLDER]") != std::string::npos);
         // linux-port: the owner's list of ports opened into Linux.
         fs::create_directories(directory / "ps5/data/ps5term");
         assert(run(a, "linux-port").find("No ports are open") != std::string::npos);

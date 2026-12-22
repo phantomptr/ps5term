@@ -734,9 +734,10 @@ static int patch_from(uint8_t *memory, size_t size, const struct seen_site *site
 /* Which file each piece of code in memory came from, for a crash report (see on_fault). */
 static struct module { uint64_t start, size, offset; char name[72]; } modules[96];
 static int nmodules;
+static const char *placing; /* the file being placed now, when it was not opened by the program itself */
 static void module_note(const uint8_t *memory, size_t size, int fd, uint64_t offset)
 {
-    const char *path = fd >= 0 && fd < 1024 && fd_paths[fd] ? fd_paths[fd] : exe_path;
+    const char *path = placing ? placing : fd >= 0 && fd < 1024 && fd_paths[fd] ? fd_paths[fd] : exe_path;
     struct module *m = NULL;
     for (int i = 0; i < nmodules && !m; i++) if (modules[i].start == (uint64_t)memory) m = &modules[i]; /* placed again at the same address */
     if (!m && nmodules < (int)(sizeof modules / sizeof *modules)) m = &modules[nmodules++];
@@ -1847,8 +1848,11 @@ __attribute__((noreturn, used)) void exec_finish(void)
     heap_used = 0;
     if (heap == MAP_FAILED) { say("lxrun: not enough memory\n"); _exit(127); }
     t1 = cycles();
+    placing = plan.path;
     long placed = image_place(plan.fd, &plan.program);
+    placing = "(the program's loader)";
     if (!placed && plan.loader_fd >= 0) placed = image_place(plan.loader_fd, &plan.loader);
+    placing = NULL;
     if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d). If its code is larger than the %zu MB kept for code, start lxrun with -m MB\n", plan.path, placed, errno, pool_limit); terminal_end(); _exit(127); }
     t2 = cycles();
     close(plan.fd);

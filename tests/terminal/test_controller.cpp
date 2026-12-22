@@ -717,7 +717,7 @@ struct AppTest
     {
         App app;
         app.model_.feed("\033[20h");
-        for (const char ch : std::string_view("sha"))
+        for (const char ch : std::string_view("sha2"))
             app.key(Key::character, ch);
         app.key(Key::tab);
         assert(app.editor_.text() == "sha256sum ");

@@ -10,11 +10,11 @@ namespace term
 namespace
 {
 constexpr std::string_view commands =
-    "basename cat cd chmod clear cp date dirname du echo env export false free games grep head "
-    "help hostname id kill linux-port ls lx mkdir mv notify nproc printf ps pwd qr report rm "
-    "rmdir "
-    "run sha256sum sleep sort stat sysctl sysinfo tail tee touch true uname uniq unset uptime wc "
-    "whoami xxd";
+    "basename bash cat cd chmod clear cp date dirname du echo env export false free games grep "
+    "head help hostname id kill launch linux-port ls lx mkdir mosh mv notify nproc printf ps pwd "
+    "qr report rm rmdir "
+    "run sha256sum share sleep sort stat sysctl sysinfo tail tailscale tee touch true uname uniq "
+    "unset uptime wc web whoami xxd";
 constexpr std::string_view escaped = " \\'\"$*?;|&<>()`#!";
 constexpr std::size_t scan_limit = 4096; // directory entries looked at before giving up
 

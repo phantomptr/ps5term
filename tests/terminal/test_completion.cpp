@@ -38,7 +38,7 @@ int main()
     unsigned matches = 0;
     std::string list;
     // Commands: the first word, also after | ; && and ||.
-    assert(tab("sha") == "sha256sum ");
+    assert(tab("sha2") == "sha256sum ");
     assert(tab("ls | hea") == "ls | head ");
     assert(tab("true && un", &matches, &list) == "true && un" && matches == 3);
     assert(list == "uname  uniq  unset");
