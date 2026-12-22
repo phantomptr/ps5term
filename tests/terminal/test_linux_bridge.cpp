@@ -80,24 +80,24 @@ int main(int argc, char **argv)
     std::uint64_t now = 1000000;
     bridge.tick(now); // creates the folder
     assert(fs::is_directory(directory));
-    auto reply = ask(bridge, directory, "101.1", "free\n-h\n", now);
-    assert(reply.status == 0 && reply.out.find("Mem:") != std::string::npos);
+    auto reply = ask(bridge, directory, "101.1", "sysinfo\n", now);
+    assert(reply.status == 0 && reply.out.find("Model:") != std::string::npos);
     reply = ask(bridge, directory, "102.1", "notify\nhello from Linux\n", now);
     assert(reply.status == 1 && reply.out.find("did not accept") != std::string::npos);
     reply = ask(bridge, directory, "103.1", "rm\n-rf\n/data\n", now);
     assert(reply.status == 2 && reply.out.find("commands are:") != std::string::npos);
-    reply = ask(bridge, directory, "104.1", "free\n--nonsense\n", now);
-    assert(reply.status == 2 && reply.out.find("usage: free") != std::string::npos);
+    reply = ask(bridge, directory, "104.1", "sysinfo\n--nonsense\n", now);
+    assert(reply.status == 2 && reply.out.find("usage: sysinfo") != std::string::npos);
     reply = ask(bridge, directory, "104.2", "df\n-h\n", now); // no longer offered
     assert(reply.status == 2 && reply.out.find("commands are:") != std::string::npos);
     reply = ask(bridge, directory, "105.1", std::string(5000, 'x'), now); // too large
     assert(reply.status == 2);
     // The guest's quoting cannot reach the shell: this is one argument to notify.
-    reply = ask(bridge, directory, "106.1", "notify\nx' ; free -h ; echo '\n", now);
-    assert(reply.status == 1 && reply.out.find("Mem:") == std::string::npos);
+    reply = ask(bridge, directory, "106.1", "notify\nx' ; sysinfo ; echo '\n", now);
+    assert(reply.status == 1 && reply.out.find("Model:") == std::string::npos);
     // Names that are not requests are left alone and never answered.
-    std::ofstream(directory / ".hidden.req") << "uptime\n";
-    std::ofstream(directory / "bad name.req") << "uptime\n";
+    std::ofstream(directory / ".hidden.req") << "sysinfo\n";
+    std::ofstream(directory / "bad name.req") << "sysinfo\n";
     std::ofstream(directory / "notes.txt") << "keep";
     for (unsigned i = 0; i < 20; ++i)
         bridge.tick(now += 300000);
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
     // Several waiting: each is answered.
     for (const char *id : {"201.1", "202.1", "203.1"})
     {
-        std::ofstream(directory / (std::string(id) + ".tmp")) << "uptime\n";
+        std::ofstream(directory / (std::string(id) + ".tmp")) << "sysinfo\n";
         fs::rename(directory / (std::string(id) + ".tmp"), directory / (std::string(id) + ".req"));
     }
     for (unsigned i = 0; i < 60; ++i)
@@ -114,7 +114,7 @@ int main(int argc, char **argv)
     for (const char *id : {"201.1", "202.1", "203.1"})
         assert(slurp(directory / (std::string(id) + ".status")) == "0\n");
     // Linux stopped: answers and requests nobody will read are removed; other files stay.
-    std::ofstream(directory / "301.1.req") << "uptime\n";
+    std::ofstream(directory / "301.1.req") << "sysinfo\n";
     bridge.stop();
     assert(!fs::exists(directory / "201.1.out") && !fs::exists(directory / "203.1.status") &&
            !fs::exists(directory / "301.1.req"));

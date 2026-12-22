@@ -15,17 +15,17 @@ mkdir "$work/bridge"
 "$server" serve "$work/bridge" 20 &
 pid=$!
 export PS5TERM_BRIDGE="$work/bridge"
-out=$(sh "$ps5" free -h) || fail "free failed: $out"
-echo "$out" | grep -q 'Mem:' || fail "free output: $out"
+out=$(sh "$ps5" sysinfo) || fail "sysinfo failed: $out"
+echo "$out" | grep -q 'Model:' || fail "sysinfo output: $out"
 # The command's own status and message come back.
-if out=$(sh "$ps5" free --nonsense 2>&1); then fail 'a bad option succeeded'; fi
-echo "$out" | grep -q 'usage: free' || fail "free error: $out"
+if out=$(sh "$ps5" sysinfo --nonsense 2>&1); then fail 'a bad option succeeded'; fi
+echo "$out" | grep -q 'usage: sysinfo' || fail "sysinfo error: $out"
 # Not on the list: refused, with the list.
 if out=$(sh "$ps5" rm -rf /tmp/x 2>&1); then fail 'rm was accepted'; fi
 echo "$out" | grep -q 'commands are:' || fail "refusal: $out"
 # Quoting never reaches the app's shell: this is one argument to notify (which a host refuses).
-if out=$(sh "$ps5" notify "x' ; free -h ; echo '" 2>&1); then fail 'notify worked on a host'; fi
-echo "$out" | grep -q 'Mem:' && fail "injection ran free: $out"
+if out=$(sh "$ps5" notify "x' ; sysinfo ; echo '" 2>&1); then fail 'notify worked on a host'; fi
+echo "$out" | grep -q 'Model:' && fail "injection ran sysinfo: $out"
 sh "$ps5" 2>/dev/null && fail 'no arguments succeeded'
 [ "$(ls "$work/bridge" | wc -l)" -eq 0 ] || fail "left files: $(ls "$work/bridge")"
 # No app answering: a clear error, and nothing left behind.
