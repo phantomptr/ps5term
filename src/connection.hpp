@@ -142,6 +142,11 @@ class Connection
     BuiltinShell builtin_;
     platform::ProgramRunner program_;
     bool program_mode_ = false, program_raw_ = false;
+    // A program that keeps a terminal's settings itself (PS5Term's Linux runner does) says
+    // when it wants single keys (ESC [ ? 7727 h) and Ctrl+C as a key (ESC [ ? 7728 h).
+    void note_program_output(const char *bytes, std::size_t size) noexcept;
+    bool program_keys_ = false, program_interrupt_key_ = false;
+    char program_tail_[8] = {};
     std::uint64_t program_ended_at_ = 0;
     void start_program(TerminalModel &model) noexcept;
     void tick_program(TerminalModel &model, std::uint64_t now) noexcept;

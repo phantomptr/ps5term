@@ -41,6 +41,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "x86len.h"
+#include "unpack.h"
 
 /* The saved registers in the signal context, as indexes of 8-byte words (firmware 13.60,
  * measured: the layout is FreeBSD's, 0x30 bytes further in). */
@@ -2083,6 +2084,181 @@ static void probe_context(void)
                    (unsigned)fp_offset, probe_live ? "also has" : "does not have", fs_count, fs_count ? (unsigned)fs_slots[0] * 8 : 0u, (unsigned)mask_offset, by_kernel ? "yes" : "no");
 }
 
+/* ---- installing a root folder ------------------------------------------------------------- */
+
+/* The root folders lxrun can fetch itself: over plain HTTP, checked against a SHA-256 kept
+ * here, so what is unpacked is exactly the published file. */
+static const struct { const char *name, *host, *path, *sha256, *label; } known_roots[] = {
+    {"alpine", "dl-cdn.alpinelinux.org", "/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz",
+     "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53", "Alpine Linux 3.25.1 (x86-64)"},
+};
+/* The address of a host name: one question to a public resolver (the PS5's own resolver is
+ * not reachable by number), the first address in the answer. */
+static int lookup(const char *name, uint8_t address[4])
+{
+    static const uint8_t resolvers[2][4] = {{1, 1, 1, 1}, {8, 8, 8, 8}};
+    for (int which = 0; which < 2; which++) {
+        uint8_t query[300], answer[600], to[16] = {16, AF_INET, 0, 53};
+        size_t at = 12;
+        memset(query, 0, 12);
+        query[0] = 0x4c; query[1] = (uint8_t)(0x58 + which); query[2] = 1; query[5] = 1; /* an id, recursion wanted, one question */
+        for (const char *label = name; *label;) {
+            size_t length = strcspn(label, ".");
+            if (!length || length > 63 || at + length + 6 > sizeof query) return -1;
+            query[at++] = (uint8_t)length; memcpy(query + at, label, length); at += length;
+            label += length; if (*label == '.') label++;
+        }
+        query[at++] = 0; query[at++] = 0; query[at++] = 1; query[at++] = 0; query[at++] = 1; /* type A, class IN */
+        memcpy(to + 4, resolvers[which], 4);
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) return -1;
+        struct timeval patience = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+        long got = sendto(fd, query, at, 0, to, 16) == (long)at ? recvfrom(fd, answer, sizeof answer, 0, 0, 0) : -1;
+        close(fd);
+        if (got < 12 || answer[0] != query[0] || answer[1] != query[1] || (answer[3] & 15) != 0) continue;
+        size_t p = 12;
+        for (int questions = answer[4] << 8 | answer[5]; questions > 0 && p < (size_t)got; questions--) { /* skip the question */
+            while (p < (size_t)got && answer[p] && (answer[p] & 0xc0) != 0xc0) p += 1u + answer[p];
+            p += (p < (size_t)got && (answer[p] & 0xc0) == 0xc0 ? 2 : 1) + 4;
+        }
+        for (int answers = answer[6] << 8 | answer[7]; answers > 0 && p + 12 <= (size_t)got; answers--) {
+            while (p < (size_t)got && answer[p] && (answer[p] & 0xc0) != 0xc0) p += 1u + answer[p];
+            p += p < (size_t)got && (answer[p] & 0xc0) == 0xc0 ? 2 : 1;
+            if (p + 10 > (size_t)got) break;
+            unsigned type = (unsigned)answer[p] << 8 | answer[p + 1], length = (unsigned)answer[p + 8] << 8 | answer[p + 9];
+            p += 10;
+            if (type == 1 && length == 4 && p + 4 <= (size_t)got) { memcpy(address, answer + p, 4); return 0; }
+            p += length;
+        }
+    }
+    return -1;
+}
+/* GET http://host/path into memory. Returns the body (to be given back with munmap of
+ * *room bytes) and its size, or NULL. */
+static uint8_t *fetch(const char *host, const char *path, size_t *size, size_t *room)
+{
+    uint8_t address[4], to[16] = {16, AF_INET, 0, 80};
+    char request[700], head[4096];
+    if (lookup(host, address) != 0) { printf("cannot find the address of %s (is the PS5 online?)\n", host); return NULL; }
+    memcpy(to + 4, address, 4);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0 || connect(fd, to, 16) != 0) { printf("cannot connect to %s\n", host); if (fd >= 0) close(fd); return NULL; }
+    int length = snprintf(request, sizeof request, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: lxrun\r\nConnection: close\r\n\r\n", path, host);
+    if (write(fd, request, (size_t)length) != length) { close(fd); return NULL; }
+    size_t have = 0, body_at = 0;
+    while (have < sizeof head - 1 && !body_at) {
+        ssize_t got = read(fd, head + have, sizeof head - 1 - have);
+        if (got <= 0) break;
+        have += (size_t)got; head[have] = 0;
+        char *end = strstr(head, "\r\n\r\n");
+        if (end) body_at = (size_t)(end - head) + 4;
+    }
+    long expected = -1;
+    if (body_at && !strncmp(head, "HTTP/1.", 7) && !strncmp(head + 9, "200", 3)) {
+        for (char *line = head; line && line < head + body_at; line = strstr(line, "\r\n") ? strstr(line, "\r\n") + 2 : NULL)
+            if ((line[0] | 32) == 'c' && (line[8] | 32) == 'l' && line[7] == '-' && line[14] == ':' && (line[13] | 32) == 'h') expected = atoi(line + 15); /* Content-Length */
+    }
+    if (expected <= 0 || expected > (1l << 30)) { head[have < 60 ? have : 60] = 0; printf("%s did not send the file (it said: %.40s)\n", host, head); close(fd); return NULL; }
+    *room = ((size_t)expected + HOST_PAGE) & ~(HOST_PAGE - 1);
+    uint8_t *body = mmap(NULL, *room, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (body == MAP_FAILED) { close(fd); return NULL; }
+    size_t filled = have - body_at;
+    memcpy(body, head + body_at, filled);
+    int shown = -1;
+    while (filled < (size_t)expected) {
+        ssize_t got = read(fd, body + filled, (size_t)expected - filled);
+        if (got <= 0) break;
+        filled += (size_t)got;
+        int percent = (int)(filled * 10 / (size_t)expected) * 10;
+        if (percent != shown) { shown = percent; printf("  %d%%\n", percent); fflush(stdout); }
+    }
+    close(fd);
+    if (filled != (size_t)expected) { printf("the download stopped early (%zu of %ld bytes)\n", filled, expected); munmap(body, *room); return NULL; }
+    *size = filled;
+    return body;
+}
+static unsigned unpacked_files, unpacked_folders, unpacked_links, unpack_failures;
+static int unpack_entry(const struct tar_entry *entry, void *unused)
+{
+    char guest[PATHN], host[PATHN];
+    (void)unused;
+    if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { unpack_failures++; return 0; }
+    if (!strcmp(host, root)) return 0; /* "./" itself */
+    if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) unpack_failures++; else unpacked_folders++; }
+    else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) unpack_failures++; else unpacked_links++; }
+    else if (entry->type == '1') {
+        char other[PATHN], other_host[PATHN];
+        unlink(host);
+        if (snprintf(other, sizeof other, "/%s", entry->link) >= (int)sizeof other || resolve(other, other_host, 0, NULL) != 0 || copy_file(other_host, host) != 0) unpack_failures++;
+        else unpacked_files++;
+    } else {
+        unlink(host);
+        int fd = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        size_t done = 0;
+        while (fd >= 0 && done < entry->size) { ssize_t put = write(fd, entry->data + done, entry->size - done); if (put <= 0) break; done += (size_t)put; }
+        if (fd < 0 || done != entry->size || fchmod(fd, ((mode_t)entry->mode & 0777) | 0600) != 0) unpack_failures++; else unpacked_files++;
+        if (fd >= 0) close(fd);
+    }
+    return 0;
+}
+/* -i NAME|ARCHIVE ROOT: put a Linux root folder at ROOT, from a known distribution (fetched
+ * and checked) or from a .tar.gz already on the console. */
+static int install_root(const char *what, const char *folder)
+{
+    uint8_t *archive = NULL;
+    size_t archive_size = 0, archive_room = 0;
+    const char *label = what;
+    struct stat st;
+    snprintf(root, sizeof root, "%s", folder);
+    root_len = strlen(root);
+    while (root_len > 1 && root[root_len - 1] == '/') root[--root_len] = 0;
+    if (root[0] != '/' || root_len < 2 || strstr(root, "/.")) { printf("lxrun: the root must be given by its full path\n"); return 2; }
+    mkdir(root, 0755);
+    if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) { printf("lxrun: %s: cannot make this folder\n", root); return 1; }
+    { char probe[PATHN]; snprintf(probe, sizeof probe, "%s/bin", root); if (lstat(probe, &st) == 0) { printf("lxrun: %s already holds a system (it has /bin); remove it first, or pick another folder\n", root); return 1; } }
+    for (unsigned i = 0; i < sizeof known_roots / sizeof *known_roots; i++) {
+        if (strcmp(what, known_roots[i].name)) continue;
+        char hex[65];
+        struct sha256 sum;
+        label = known_roots[i].label;
+        printf("Fetching %s from %s\n", label, known_roots[i].host); fflush(stdout);
+        if (!(archive = fetch(known_roots[i].host, known_roots[i].path, &archive_size, &archive_room))) return 1;
+        sha256_start(&sum); sha256_add(&sum, archive, archive_size); sha256_end(&sum, hex);
+        if (strcmp(hex, known_roots[i].sha256)) { printf("lxrun: the file fetched is not the published one (SHA-256 %s); nothing was unpacked\n", hex); return 1; }
+        printf("Checked: SHA-256 matches\n");
+    }
+    if (!archive) { /* a file on the console */
+        int fd = open(what, O_RDONLY);
+        if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 20) { printf("lxrun: %s: neither a known system (try: alpine) nor a .tar.gz file\n", what); if (fd >= 0) close(fd); return 2; }
+        archive_size = (size_t)st.st_size; archive_room = (archive_size + HOST_PAGE) & ~(HOST_PAGE - 1);
+        archive = mmap(NULL, archive_room, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+        if (archive == MAP_FAILED || fill(archive, archive_size, fd, 0) != 0) { printf("lxrun: %s: cannot be read\n", what); close(fd); return 1; }
+        close(fd);
+    }
+    size_t data_at, unpacked;
+    if (gzip_layout(archive, archive_size, &data_at, &unpacked) != 0 || !unpacked) { printf("lxrun: not a gzip file\n"); return 1; }
+    size_t tar_room = (unpacked + HOST_PAGE) & ~(HOST_PAGE - 1);
+    uint8_t *tar = mmap(NULL, tar_room, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (tar == MAP_FAILED || inflate_all(archive + data_at, archive_size - data_at - 8, tar, unpacked) != (long)unpacked) { printf("lxrun: the archive is damaged or too large\n"); return 1; }
+    munmap(archive, archive_room);
+    printf("Unpacking into %s\n", root); fflush(stdout);
+    if (tar_walk(tar, unpacked, unpack_entry, NULL) != 0) { printf("lxrun: the archive is damaged\n"); return 1; }
+    munmap(tar, tar_room);
+    { /* name lookups: the public resolvers, unless the archive brought its own */
+        char host[PATHN];
+        if (resolve("/etc/resolv.conf", host, 1, NULL) == 0 && (stat(host, &st) != 0 || st.st_size == 0)) {
+            int fd = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            static const char servers[] = "nameserver 1.1.1.1\nnameserver 8.8.8.8\n";
+            if (fd >= 0) { write(fd, servers, sizeof servers - 1); close(fd); }
+        }
+    }
+    printf("%s is in %s: %u files, %u folders, %u links%s\n", label, root, unpacked_files, unpacked_folders, unpacked_links, unpack_failures ? " (some entries could not be written)" : "");
+    printf("Start it with: run <this program> -r %s\n", root);
+    fflush(stdout);
+    return unpack_failures ? 1 : 0;
+}
+
 /* For -d: handlers that end the process with a status that says they ran. */
 static void diag_exit(int sig, void *info, uint64_t *context) { (void)sig; (void)info; (void)context; _exit(42); }
 static volatile int diag_mode;
@@ -2280,6 +2456,7 @@ int main(int argc, char **argv)
     for (; arg < argc && argv[arg][0] == '-' && argv[arg][1]; arg++) {
         if (!strcmp(argv[arg], "-t")) trace = 2; /* list every system call */
         else if (!strcmp(argv[arg], "-s")) collected_signals = 1; /* the first process, too, collects its signals itself */
+        else if (!strcmp(argv[arg], "-i") && arg + 2 < argc) return install_root(argv[arg + 1], argv[arg + 2]);
         else if (!strcmp(argv[arg], "-d") && arg + 1 < argc) return diagnose(argv[arg + 1]);
         else if (!strcmp(argv[arg], "-D") && arg + 1 < argc) { /* the same, written to FOLDER/lxrun-diagnosis.txt */
             char name[PATHN];
@@ -2302,6 +2479,7 @@ int main(int argc, char **argv)
     }
     if (arg >= argc && !root_len) {
         fprintf(stderr, "usage: lxrun [-t] [-r ROOT] PROGRAM [ARGUMENTS]\n"
+                        "       lxrun -i alpine ROOT      (fetch and unpack a system; or -i FILE.tar.gz ROOT)\n"
                         "  runs an x86-64 Linux program; with -r, ROOT is its \"/\" and the PS5's files are under /ps5\n");
         return 2;
     }

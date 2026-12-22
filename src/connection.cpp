@@ -170,7 +170,9 @@ platform::IoResult Connection::transport_write(void *context, const char *bytes,
     {
         // No TTY turns Ctrl+C into a signal for the program, so PS5Term does: the byte becomes
         // SIGINT and is not passed on.
-        const char *interrupt = static_cast<const char *>(std::memchr(bytes, '\x03', size));
+        const char *interrupt = self.program_interrupt_key_
+                                    ? nullptr // The program asked for Ctrl+C as a key.
+                                    : static_cast<const char *>(std::memchr(bytes, '\x03', size));
         if (interrupt == bytes)
         {
             if (!self.program_.interrupt())
@@ -202,7 +204,12 @@ platform::IoResult Connection::transport_read(void *context, char *bytes, std::s
 {
     auto &self = *static_cast<Connection *>(context);
     if (self.program_mode_)
-        return self.program_.read(bytes, size);
+    {
+        const auto result = self.program_.read(bytes, size);
+        if (result.count)
+            self.note_program_output(bytes, result.count);
+        return result;
+    }
     if (self.native_)
         return self.pty_launcher_.read(self.pty_child_, bytes, size);
     if (self.guest_peer_)
@@ -359,7 +366,8 @@ void Connection::start_program(TerminalModel &model) noexcept
     transport_.reset();
     model.feed("\033[20h"); // A program without a TTY writes bare LF line ends.
     program_mode_ = true;
-    program_raw_ = false;
+    program_raw_ = program_keys_ = program_interrupt_key_ = false;
+    std::memset(program_tail_, 0, sizeof program_tail_);
     program_ended_at_ = 0;
 }
 void Connection::tick_program(TerminalModel &model, std::uint64_t now) noexcept
@@ -374,7 +382,7 @@ void Connection::tick_program(TerminalModel &model, std::uint64_t now) noexcept
     // sequences can arrive split across reads (seen on the console: ESC[?1049h cut in two
     // never switched screens). Newline mode is set once, in start_program().
     transport_.pump(model, {this, transport_write, transport_read});
-    program_raw_ = model.alternate_screen();
+    program_raw_ = model.alternate_screen() || program_keys_;
     status_ = program_raw_ ? N_("PS5 program running full screen: keys go to it")
                            : N_("PS5 program running: Enter sends a line, Ctrl+C interrupts");
     if (program_.state() == platform::ProgramRunner::State::finished)
@@ -385,6 +393,21 @@ void Connection::tick_program(TerminalModel &model, std::uint64_t now) noexcept
         // hold the output open, so do not wait for ever.
         if (program_.output_closed() || transport_.eof() || now - program_ended_at_ > 1000000)
             finish_program(model);
+    }
+}
+void Connection::note_program_output(const char *bytes, std::size_t size) noexcept
+{
+    static constexpr char prefix[] = {'\033', '[', '?', '7', '7', '2'};
+    for (std::size_t i = 0; i < size; ++i)
+    {
+        std::memmove(program_tail_, program_tail_ + 1, sizeof program_tail_ - 1);
+        program_tail_[sizeof program_tail_ - 1] = bytes[i];
+        if (std::memcmp(program_tail_, prefix, sizeof prefix) != 0)
+            continue;
+        const char which = program_tail_[6], set = program_tail_[7];
+        if ((which != '7' && which != '8') || (set != 'h' && set != 'l'))
+            continue;
+        (which == '7' ? program_keys_ : program_interrupt_key_) = set == 'h';
     }
 }
 void Connection::finish_program(TerminalModel &model) noexcept
@@ -413,7 +436,7 @@ void Connection::finish_program(TerminalModel &model) noexcept
                       static_cast<int>(name.size()), name.data(), status);
     }
     program_.stop();
-    program_mode_ = program_raw_ = false;
+    program_mode_ = program_raw_ = program_keys_ = program_interrupt_key_ = false;
     transport_.reset();
     status_ = N_("Built-in shell ready");
     builtin_.program_finished(message, status);
