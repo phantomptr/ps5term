@@ -166,6 +166,8 @@ static void unlock_tables(void) { if (threads_started) __sync_lock_release(&tabl
 #define fpu_state (me()->vectors)
 #define on_own_stack (me()->own_stack)
 
+static int exit_log = -1; /* see lx_exit */
+static int say_fd = 2; /* with -t: a copy of where errors went at the start, so that a program redirecting its own does not hide the trace */
 static void say(const char *format, ...)
 {
     char line[400];
@@ -175,7 +177,7 @@ static void say(const char *format, ...)
     va_end(list);
     if (size > (int)sizeof line - 2) size = (int)sizeof line - 2;
     if (size > 0 && line[size - 1] == '\n' && say_returns) { line[size - 1] = '\r'; line[size++] = '\n'; } /* the terminal is not adding them */
-    if (size > 0) write(2, line, (size_t)size);
+    if (size > 0) write(say_fd, line, (size_t)size);
 }
 
 /* FreeBSD errno -> Linux errno (they agree up to 34). */
@@ -417,16 +419,22 @@ static uint8_t *pool_alloc(size_t size)
     }
     return NULL;
 }
+/* How much to keep for programs' code. Every process started from this one gets its own copy
+ * of the reservation, and the PS5 counts all of them against one budget whether used or not:
+ * with 1024 MB, a package manager with a dozen helpers running ran out; with 512 it did not.
+ * (MAP_NORESERVE changes nothing.) -m MB sets it, for a program with more code than this. */
+static size_t pool_limit = 256;
 static void pool_start(void)
 {
     static const size_t sizes[] = {1024, 512, 256, 128, 64};
     for (unsigned i = 0; i < 5 && !pools[0].base; i++) {
+        if (sizes[i] > pool_limit) continue;
         uint8_t *base = mmap(NULL, sizes[i] << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE, -1, 0);
         if (base != MAP_FAILED) { pools[0].base = base; pools[0].pages = (sizes[i] << 20) / HOST_PAGE; }
     }
     /* fixed-address programs: linkers put them at 0x200000 (lld) or 0x400000 (GNU ld) */
-    uint8_t *low = mmap((void *)0x200000, 128ul << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_FIXED | MAP_EXCL, -1, 0);
-    if (low != MAP_FAILED) { pools[1].base = low; pools[1].pages = (128ul << 20) / HOST_PAGE; }
+    uint8_t *low = mmap((void *)0x200000, 64ul << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_FIXED | MAP_EXCL, -1, 0);
+    if (low != MAP_FAILED) { pools[1].base = low; pools[1].pages = (64ul << 20) / HOST_PAGE; }
     void *shared = mmap(NULL, SEEN_ROOM, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     if (shared != MAP_FAILED) seen = shared;
     for (int i = 0; i < 2; i++) {
@@ -1534,8 +1542,9 @@ __attribute__((noreturn, used)) void exec_finish(void)
 {
     /* descriptors marked close-on-exec */
     uint64_t t0 = cycles(), t1, t2, t3;
+    tables_busy = 0; threads_started = 0; /* this is the only thread; the call that led here took the lock and never returns */
     for (int fd = 3; fd < 1024 && fd <= fd_high + 64; fd++) {
-        if (fd == terminal_fd || fd == dead_fd || fd == plan.fd || fd == plan.loader_fd) continue;
+        if (fd == terminal_fd || fd == dead_fd || fd == say_fd || fd == exit_log || fd == plan.fd || fd == plan.loader_fd) continue;
         int flags = fcntl(fd, F_GETFD);
         if (flags >= 0 && (flags & FD_CLOEXEC)) { close(fd); fd_mark(fd, FD_PLAIN); folder_forget(fd); fd_path_set(fd, NULL); }
     }
@@ -1555,7 +1564,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
     t1 = cycles();
     long placed = image_place(plan.fd, &plan.program);
     if (!placed && plan.loader_fd >= 0) placed = image_place(plan.loader_fd, &plan.loader);
-    if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d)\n", plan.path, placed, errno); terminal_end(); _exit(127); }
+    if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d). If its code is larger than the %zu MB kept for code, start lxrun with -m MB\n", plan.path, placed, errno, pool_limit); terminal_end(); _exit(127); }
     t2 = cycles();
     close(plan.fd);
     if (plan.loader_fd >= 0) close(plan.loader_fd);
@@ -1637,7 +1646,12 @@ static long lx_exec(const char *path, char *const *argv, char *const *envp)
         if (!r && plan.loader.head.type != 3) r = -8;
     }
     uint8_t *stack = r ? MAP_FAILED : mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (!r && stack == MAP_FAILED) r = -12;
+    for (int tries = 0; !r && stack == MAP_FAILED && tries < 40; tries++) { /* short of memory: other programs may be about to end */
+        struct timespec nap = {0, 50000000};
+        nanosleep(&nap, NULL);
+        stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    }
+    if (!r && stack == MAP_FAILED) { if (exit_log >= 0) { char note[80]; write(exit_log, note, (size_t)snprintf(note, sizeof note, "%d no memory for a stack: PS5 error %d\n", my_pid, errno)); } r = -12; }
     if (r) { close(plan.fd); if (plan.loader_fd >= 0) close(plan.loader_fd); return r; }
     /* The Linux start-up stack: argc, argv, NULL, envp, NULL, auxiliary values; the strings above. */
     int nargs = 0, nenv = 0;
@@ -1838,8 +1852,22 @@ static long lx_fcntl(int fd, int command, uint64_t argument)
     default: return -22;
     }
 }
+/* With -x FILE: every program that ends with a status other than 0 leaves a line there, with
+ * the last system calls it made the slow way and their answers (for finding out why). */
+static struct { int number; long answer; } recent[12];
+static unsigned recent_at;
 static void lx_exit(int code)
 {
+    if (exit_log >= 0 && code) {
+        char line[600];
+        int size = snprintf(line, sizeof line, "%d %s status %d:", my_pid, exe_path, code);
+        for (unsigned i = 0; i < 12 && size < 560; i++) {
+            unsigned k = (recent_at + i) % 12;
+            if (recent[k].number || recent[k].answer) size += snprintf(line + size, sizeof line - (size_t)size, " %d=%ld", recent[k].number, recent[k].answer);
+        }
+        line[size++] = '\n';
+        write(exit_log, line, (size_t)size);
+    }
     terminal_end();
     set_fs(host_fs);
     fflush(NULL);
@@ -2090,7 +2118,18 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         span_asked((uint64_t)moved, c);
         lx_munmap(a, old_room);
         return (long)moved; }
-    case 28: case 26: case 27: return 0; /* madvise, msync, mincore */
+    case 28: case 26: return 0; /* madvise, msync */
+    case 27: { /* mincore: which pages are in memory. Programs also use it to ask "is anything mapped here?" (-ENOMEM: no) */
+        static uint8_t ours[4096];
+        uint64_t first = page_down(a), last = page_up(a + b);
+        if (a & 0xfff) return -22;
+        for (uint64_t at = first; at < last;) {
+            uint64_t part = last - at > sizeof ours * HOST_PAGE ? sizeof ours * HOST_PAGE : last - at;
+            if (sys6(78, (long)at, (long)part, (long)ours, 0, 0, 0) < 0 || sys6(65, (long)at, (long)part, 1, 0, 0, 0) < 0) return -12; /* mincore, and msync to be told of holes */
+            for (uint64_t page = at > a ? at : a; page < at + part && page < a + b; page += 4096) ((uint8_t *)c)[(page - a) >> 12] = ours[(page - at) / HOST_PAGE] & 1;
+            at += part;
+        }
+        return 0; }
     case 13: return lx_sigaction((int)a, (void *)b, (void *)c);
     case 14: { uint64_t now = blocked; /* rt_sigprocmask */
         if (b) { uint64_t set = *(uint64_t *)b; now = a == 0 ? now | set : a == 1 ? now & ~set : set; }
@@ -2356,8 +2395,17 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
     fflush(NULL);
     lock_tables(); /* no other thread is half-way through a table when the copy is made */
     struct thread *thread = me();
-    pid_t pid = fork();
-    if (pid < 0) { unlock_tables(); return -lx_errno(errno); }
+    pid_t before = getpid(), pid = fork();
+    if (pid == 0 && getpid() == before) { /* diagnosis: the call said "you are the child" to the parent */
+        if (trace) say("[lxrun: fork answered 0 in the parent %d, error %d]\n", before, errno);
+        pid = -1; errno = EAGAIN;
+    }
+    if (pid < 0) {
+        int why = errno;
+        unlock_tables();
+        if (trace) say("[lxrun: the PS5 would not start another process: error %d]\n", why);
+        return why ? -lx_errno(why) : -11;
+    }
     if (pid == 0) {
         set_gs(thread); /* the child is this thread alone */
         tables_busy = 0; thread_count = 1; thread->tid = getpid();
@@ -2409,6 +2457,7 @@ static void step(uint64_t *context, uint64_t again)
     }
     }
     if (trace > 1) say(" = %ld]\n", answer);
+    if (exit_log >= 0) { recent[recent_at % 12].number = (int)number; recent[recent_at++ % 12].answer = answer; }
     context[R_RAX] = (uint64_t)answer;
     if ((lx = next_waiting(number == 61 || number == 7 || number == 23 || number == 35 || number == 230 || number == 62 || number == 200 || number == 234)) != 0) { /* at once after a wait, and after sending a signal (it may be to itself) */
         if (answer == -4 && (actions[lx].flags & 0x10000000)) { context[R_RAX] = (uint64_t)number; context[R_RIP] = again; } /* SA_RESTART */
@@ -2911,6 +2960,18 @@ int main(int argc, char **argv)
     int arg = 1;
     for (; arg < argc && argv[arg][0] == '-' && argv[arg][1]; arg++) {
         if (!strcmp(argv[arg], "-t")) trace = 2; /* list every system call */
+        else if (!strcmp(argv[arg], "-m") && arg + 1 < argc) pool_limit = (size_t)atoi(argv[++arg]); /* MB of memory kept for programs' code */
+        else if (!strcmp(argv[arg], "-x") && arg + 1 < argc) { /* a line for every program that ends badly (a PS5 path) */
+            int file = open(argv[++arg], O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
+            exit_log = file < 0 ? -1 : fcntl(file, F_DUPFD, 903);
+            if (file >= 0) close(file);
+        }
+        else if (!strcmp(argv[arg], "-T") && arg + 1 < argc) { /* ...into a file (a PS5 path), whatever the program does with its own output */
+            int file = open(argv[++arg], O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666), copy = file < 0 ? -1 : fcntl(file, F_DUPFD, 902);
+            if (file >= 0) close(file);
+            if (copy < 0) { say("lxrun: cannot write %s\n", argv[arg]); return 2; }
+            say_fd = copy; trace = 2;
+        }
         else if (!strcmp(argv[arg], "-s")) collected_signals = 1; /* the first process, too, collects its signals itself */
         else if (!strcmp(argv[arg], "-i") && arg + 2 < argc) return install_root(argv[arg + 1], argv[arg + 2]);
         else if (!strcmp(argv[arg], "-k") && arg + 1 < argc) { /* end processes of ours that are stuck on a core they may not use */

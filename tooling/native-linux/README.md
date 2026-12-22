@@ -11,6 +11,9 @@ In PS5Term's own shell (the `1 console` tab) the `lx` command does the wiring:
 /data$ lx --install          fetch Alpine Linux 3.25 (x86-64, about 4 MB) and unpack it
 /data$ lx                    its shell
 /data$ lx apk add python3    one command
+/data$ lx --install ubuntu   Ubuntu Base 24.04 (about 30 MB)
+/data$ lx --install debian   Debian 13 (about 30 MB; fetched with Alpine's tools, so Alpine first)
+/data$ lx --in ubuntu        that system's shell; lx --in ubuntu apt-get update for one command
 ```
 
 or directly:
@@ -23,41 +26,54 @@ or directly:
 
 It needs what `run` needs: an ELF loader on port 9021.
 
+Options, before the program: `-r ROOT` the folder that is the program's `/`; `-i NAME|FILE.tar.gz
+ROOT` install a system (`alpine`, `ubuntu`, or an archive already on the console); `-m MB` how
+much memory to keep for programs' code (256 unless said; see the limits below); `-t` list every
+system call on the screen, `-T FILE` into a file; `-x FILE` a line for every program that ends
+with a status other than 0, with its last system calls; `-d FOLDER` and `-D FOLDER` test what
+this console allows; `-k PID...` end processes of an earlier run that are stuck.
+
 ## What was tried on a console
 
-One console (CFI-1115A) at firmware 13.60, Alpine Linux 3.25.1 for x86-64:
+One console (CFI-1115A) at firmware 13.60.
+
+Alpine Linux 3.25.1:
 
 - `lx --install`: fetched over HTTP, the SHA-256 checked against the one kept in `lxrun`,
   unpacked (84 files, 97 folders, 340 links).
-- Alpine's own dynamically linked programs: `sh`, `ls`, `cat`, `wget`, `tar`.
-- `apk update` (HTTPS) and `apk add bash curl python3 git`: 27 packages, 73 MiB, about 23
-  seconds. `bash`, `python3` (3.14) and `git` start and work in simple use.
-- Shell scripts with pipes, subshells, background jobs, `trap` and exit statuses.
+- `apk update` (HTTPS) and `apk add bash curl python3 git nano htop`. `nano` full screen with
+  saving; Ctrl+C on a running command; `curl`; a Git commit; SQLite from Python.
+- Shell scripts with pipes, subshells eight deep, background jobs, `trap` and exit statuses.
+- Threads, in Python 3.14: sixteen threads sharing a counter (640,000 steps, none lost), a
+  thread pool hashing, threads writing files at once, threads starting other programs, a
+  socket pair between threads, timed waits.
+
+Debian 13 and Ubuntu 24.04 (their C library is glibc):
+
+- `apt-get update` with its signature checks, and `apt-get install` of packages with their
+  set-up scripts (`file`, `python3-minimal`). Python with a thread there.
 
 Speed on that console, timed in whole seconds from inside the system:
 
 | | |
 |---|---|
-| BusyBox shell loop, 5,000,000 steps | 21 s: about 238,000 steps a second (PS5Term's RISC-V Linux, an interpreter: about 5,600) |
+| BusyBox shell loop, 5,000,000 steps | 20 s: about 250,000 steps a second (PS5Term's RISC-V Linux, an interpreter: about 5,600) |
 | 10,000,000 system calls by the quickest path (`getpid`) | about 1 s |
-| `dd bs=1`, 2,000,000 reads and writes on `/dev/zero` and `/dev/null` | about 1 s |
-| SHA-256 of 1000 MB through a pipe | 10 s |
-| Starting a program (`/bin/true`, 1000 times from a shell) | 24 s: about 24 ms each |
+| `dd bs=1`, 3,000,000 reads and 3,000,000 writes on `/dev/zero` and `/dev/null` | about 1 s |
+| SHA-256 of 1000 MB through a pipe | 9 s |
+| Starting a program (`/bin/true`, 1000 times from a shell) | 6 s: about 6 ms each |
 
-Starting a program is the slow part: each start walks the program's code again to find its
-system calls. Keeping that result per file would remove most of it; it is not done.
+Not tried: anything graphical or running for hours; other firmware; other consoles; Fedora.
 
-Not tried: anything long-running, graphical or multi-threaded; other firmware; other
-consoles; other distributions (see below).
+## What does not work, or not as on Linux
 
-## What does not work
-
-- **Threads.** A program that starts a thread is told it cannot. Many programs never do;
-  some (parts of Python, Git with several workers, Go programs) do.
-- **Debian, Ubuntu, Fedora.** Only begun. A Debian 13 root unpacks (`lxrun -i FILE.tar.gz
-  ROOT`) and its `bash`, `dpkg` and `apt-get --version` run, but `apt-get update` does not
-  get through yet. Their C library (glibc) asks for more than Alpine's, threads included.
-  `lx` itself only knows Alpine.
+- **Memory for code is fixed when `lxrun` starts** (256 MB, `-m MB` for more). Every program
+  started inside gets its own copy of that reservation and the PS5 counts them all against
+  one budget, used or not: with 1024 MB a package manager with a dozen helpers ran out of
+  memory, with 512 MB it did not. A program with more code than the amount kept is refused
+  with a message that names `-m`.
+- **A program with several threads cannot replace itself** with another program (`exec`)
+  from a thread; starting another program the usual way (fork, then exec) works.
 - **Signals in programs started by other programs** arrive when the program next makes a
   system call, not at once. A program in a tight loop with its own Ctrl+C handler notices
   late; one without a handler ends at once, as usual.
@@ -69,8 +85,9 @@ consoles; other distributions (see below).
   PS5 user the program runs as, and owner changes are accepted but not kept.
 - **`/proc` and `/sys`** are empty, so `ps`, `top` and anything reading them show nothing.
 - **Memory mapped from a file is a copy**: changes are not written back to the file.
-- A program whose code is not laid out in the usual sections, or that makes code at run time
-  in a process started by another, may not run.
+- **Fedora** has not been tried. `lx` knows Alpine, Ubuntu and Debian; any other system's
+  root archive can be unpacked with `lxrun -i FILE.tar.gz ROOT` and started with `-r ROOT`.
+- A program that makes code at run time (a JIT) in a process started by another may not run.
 
 ## How it works
 
