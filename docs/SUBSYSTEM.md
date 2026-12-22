@@ -90,8 +90,6 @@ Alpine and Ubuntu):
 
 ```sh
 ps5 notify "backup done"   # a pop-up on the PS5's screen
-ps5 temps                  # CPU and SoC temperature
-ps5 df -h                  # free space on the PS5's drives
 ps5 games                  # titles the app can see
 ps5 sysinfo; ps5 uptime; ps5 free -h
 ```
@@ -101,7 +99,8 @@ the request travels through the shared folder: `ps5` writes a small file under
 `/mnt/ps5` (in `/data/ps5term/bridge` on the PS5) and the app answers it within a quarter of
 a second. Only the commands above are answered, never the whole built-in shell, so Linux
 cannot reach files that the **PS5 files in /mnt/ps5** choice keeps from it. It needs the
-shared folder, and PS5Term running.
+shared folder, and PS5Term running. Free space and temperatures are not offered: the PS5
+refuses those to a sandboxed app (tried on firmware 13.60).
 
 ## Network
 

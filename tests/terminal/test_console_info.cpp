@@ -19,11 +19,6 @@ int main()
     assert(title_name("{\"titleName\":12}", name, sizeof name) == 0);
     assert(title_name("{\"titleName\":\"abcdefgh\"}", name, 5) == 4 && std::string(name) == "abcd");
     assert(title_name("{\"titleName\":\"bad \\u12", name, sizeof name) == 4); // cut escape
-    Filesystem fs;
-    assert(filesystem("/", fs) == 0 && fs.block_size && fs.blocks >= fs.free_blocks);
-    assert(filesystem("/definitely/not/here", fs) != 0);
     assert(!notify("host builds have no PS5 to notify"));
-    const auto t = temperatures();
-    assert(!t.cpu_known && !t.soc_known && !t.frequency_known);
-    std::puts("PASS: title names and ids, free space, host fallbacks");
+    std::puts("PASS: title names and ids, host notification fallback");
 }

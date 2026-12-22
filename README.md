@@ -32,12 +32,10 @@
 - **Less typing.** In the built-in shell, Tab finishes a command or a file name, and
   Ctrl+R finds an earlier line as you type part of it. The lines you ran and the folder you
   were in are there again the next time you open the app.
-- **PS5 commands.** `df -h` shows free space on the PS5's drives, `temps` the CPU and SoC
-  temperature, `notify TEXT` puts a pop-up on the PS5's screen, and `games` lists the
-  titles the app can see (homebrew in `/data/homebrew`, games on extended storage). `top`
-  shows processes, memory and temperature live, and `report` prints the facts a
-  compatibility report asks for. Linux scripts get the PS5 commands through `ps5`:
-  `ps5 notify "backup done"`.
+- **PS5 commands.** `notify TEXT` puts a pop-up on the PS5's screen, `games` lists the
+  titles the app can see (homebrew in `/data/homebrew`, games on extended storage) and
+  `report` prints the facts a compatibility report asks for. Linux scripts get them through
+  `ps5`: `ps5 notify "backup done"`.
 - **A real Linux shell**, inside the app: a RISC-V Linux 6.12 guest with BusyBox,
   `curl` with HTTPS, `nano`, `tmux`, `htop`, `jq` and `less`. Choose Start Linux
   in Settings, or just connect over SSH. Files in `/mnt/data` persist (16 MiB at first;

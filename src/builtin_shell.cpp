@@ -507,8 +507,6 @@ bool BuiltinShell::submit(std::string_view command) noexcept
 }
 void BuiltinShell::close_resources() noexcept
 {
-    monitor_previous_.reset();
-    monitor_previous_count_ = 0;
     filename_expansion_.reset();
     disk_usage_.reset();
     directory_.close();
@@ -1359,10 +1357,9 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "          ps [-f] kill [-SIG|-l] PID uptime free [-h] nproc sysinfo sysctl NAME\n"
             "  other:  echo printf sleep env export unset true false clear help\n"
             "          qr TEXT shows a QR code for a phone to scan (an address, a link)\n"
-            "          top (processes, memory and temperature, live; Ctrl+C ends it)\n"
             "          report (the app and console facts for a compatibility report)\n"
-            "  PS5:    df [-h] [PATH] free space, temps, notify TEXT (a pop-up on the PS5's\n"
-            "          screen), games (titles this app can see: homebrew, extended storage)\n"
+            "  PS5:    notify TEXT (a pop-up on the PS5's screen), games (titles this app can\n"
+            "          see: homebrew, extended storage)\n"
             "  Linux:  linux-port [add|remove] PORT opens a PS5 port to a server in Linux\n"
             "  keys:   Tab completes a command or file name; Ctrl+R searches earlier lines\n"
             "  programs: run PATH [ARGS] runs a PS5 ELF program in this tab (needs an ELF\n"
@@ -2943,10 +2940,6 @@ void BuiltinShell::tick() noexcept
         return; // The tab runs it and calls program_finished().
     case State::awaiting:
         return; // The owner calls provide_input() at end of input.
-    case State::monitoring:
-        if (monotonic_ms() >= monitor_next_ms_)
-            monitor_frame(monotonic_ms());
-        return;
     case State::copying:
         copy_step();
         return;

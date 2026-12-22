@@ -27,7 +27,7 @@ class LinuxBridge
     void tick(std::uint64_t now) noexcept;
     // Linux stopped: forget the request in hand and remove what is left in the folder.
     void stop() noexcept;
-    static constexpr std::string_view allowed = "notify temps df games sysinfo uptime free";
+    static constexpr std::string_view allowed = "notify games sysinfo uptime free";
     static constexpr std::size_t max_request = 4096, max_output = 64 * 1024;
     static bool permitted(std::string_view command) noexcept;
     // The request's lines as one shell command line with every argument quoted; false when

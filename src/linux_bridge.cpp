@@ -115,8 +115,7 @@ bool LinuxBridge::take_request() noexcept
     if (size <= 0 || !command_line(text, line, sizeof line) || !shell_.submit(line))
     {
         constexpr std::string_view refusal =
-            "ps5: commands are: notify TEXT, temps, df [-h] [PATH], games, sysinfo, uptime, "
-            "free [-h]\n";
+            "ps5: commands are: notify TEXT, games, sysinfo, uptime, free [-h]\n";
         std::memcpy(output_.get(), refusal.data(), refusal.size());
         output_size_ = refusal.size();
         finish(2);

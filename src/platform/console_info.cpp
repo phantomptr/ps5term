@@ -1,26 +1,12 @@
 // PS5Term - console facts. GPL-3.0-or-later
 #include "console_info.hpp"
-#include <cerrno>
 #include <cstring>
-#include <fcntl.h>
-#include <unistd.h>
 #if defined(__PROSPERO__)
 extern "C"
 {
     int sceKernelSendNotificationRequest(std::uint32_t device, void *request, std::size_t size,
                                          int blocking);
-    int sceKernelGetCpuTemperature(int *temperature);
-    int sceKernelGetSocSensorTemperature(int sensor, int *temperature);
-    long sceKernelGetCpuFrequency(void);
-    int _fstatfs(int descriptor, void *buffer);
 }
-#else
-#include <sys/param.h>
-#if defined(__APPLE__)
-#include <sys/mount.h>
-#else
-#include <sys/vfs.h>
-#endif
 #endif
 namespace term::platform
 {
@@ -32,31 +18,7 @@ struct NotificationRequest
     std::uint8_t reserved[45];
     char message[3075];
 };
-// FreeBSD 11 struct statfs, as the PS5 kernel fills it (472 bytes).
-struct KernelStatfs
-{
-    std::uint32_t version, type;
-    std::uint64_t flags, block_size, io_size, blocks, free_blocks;
-    std::int64_t available_blocks;
-    std::uint64_t files;
-    std::int64_t free_files;
-    std::uint64_t sync_writes, async_writes, sync_reads, async_reads, spare[10];
-    std::uint32_t name_max, owner;
-    std::int32_t fsid[2];
-    char char_spare[80], type_name[16], source[88], mounted_on[88];
-};
-static_assert(sizeof(KernelStatfs) == 472);
 #endif
-void copy(char *out, std::size_t capacity, const char *text) noexcept
-{
-    std::size_t size = 0;
-    while (size + 1 < capacity && text[size])
-    {
-        out[size] = text[size];
-        ++size;
-    }
-    out[size] = 0;
-}
 } // namespace
 bool notify(std::string_view text) noexcept
 {
@@ -71,73 +33,6 @@ bool notify(std::string_view text) noexcept
 #else
     (void)text;
     return false;
-#endif
-}
-Temperatures temperatures() noexcept
-{
-    Temperatures result;
-#if defined(__PROSPERO__)
-    int value = 0;
-    if (sceKernelGetCpuTemperature(&value) == 0 && value > 0 && value < 150)
-    {
-        result.cpu = value;
-        result.cpu_known = true;
-    }
-    value = 0;
-    if (sceKernelGetSocSensorTemperature(0, &value) == 0 && value > 0 && value < 150)
-    {
-        result.soc = value;
-        result.soc_known = true;
-    }
-    const long hertz = sceKernelGetCpuFrequency();
-    if (hertz > 0)
-    {
-        result.frequency_mhz = hertz / 1000000;
-        result.frequency_known = result.frequency_mhz > 0;
-    }
-#endif
-    return result;
-}
-int filesystem(const char *path, Filesystem &out) noexcept
-{
-    out = {};
-#if defined(__PROSPERO__)
-    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return errno;
-    KernelStatfs info{};
-    const int result = _fstatfs(fd, &info);
-    const int failure = errno;
-    ::close(fd);
-    if (result < 0)
-        return failure ? failure : EIO;
-    out.block_size = info.block_size;
-    out.blocks = info.blocks;
-    out.free_blocks = info.free_blocks;
-    out.available_blocks = info.available_blocks > 0
-                               ? static_cast<std::uint64_t>(info.available_blocks)
-                               : 0;
-    copy(out.type, sizeof out.type, info.type_name);
-    copy(out.mounted_on, sizeof out.mounted_on, info.mounted_on);
-    copy(out.source, sizeof out.source, info.source);
-    return 0;
-#else
-    struct statfs info;
-    if (::statfs(path, &info) < 0)
-        return errno;
-    out.block_size = static_cast<std::uint64_t>(info.f_bsize);
-    out.blocks = static_cast<std::uint64_t>(info.f_blocks);
-    out.free_blocks = static_cast<std::uint64_t>(info.f_bfree);
-    out.available_blocks = static_cast<std::uint64_t>(info.f_bavail);
-#if defined(__APPLE__)
-    copy(out.type, sizeof out.type, info.f_fstypename);
-    copy(out.mounted_on, sizeof out.mounted_on, info.f_mntonname);
-    copy(out.source, sizeof out.source, info.f_mntfromname);
-#else
-    copy(out.type, sizeof out.type, "fs");
-    copy(out.mounted_on, sizeof out.mounted_on, path);
-#endif
-    return 0;
 #endif
 }
 bool title_id(std::string_view name) noexcept

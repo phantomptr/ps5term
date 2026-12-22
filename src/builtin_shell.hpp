@@ -79,8 +79,7 @@ class BuiltinShell
         measuring,
         expanding,
         program,
-        awaiting,  // a command wants standard input that has not all arrived yet
-        monitoring // top: a new frame every two seconds until interrupted
+        awaiting // a command wants standard input that has not all arrived yet
     };
     // Allocated when first needed and released when the command line ends.
     enum Slot
@@ -149,17 +148,6 @@ class BuiltinShell
     std::array<EnvEntry, max_env_> env_{};
     int env_count_ = 0;
     bool programs_enabled_ = false, program_taken_ = false;
-    // top (shell_extra.cpp): each process's CPU time at the last frame, to show what it
-    // used since then.
-    struct MonitorSample
-    {
-        int pid = 0;
-        std::uint64_t runtime_us = 0;
-    };
-    std::unique_ptr<MonitorSample[]> monitor_previous_;
-    std::size_t monitor_previous_count_ = 0;
-    std::uint64_t monitor_next_ms_ = 0, monitor_last_ms_ = 0;
-    void monitor_frame(std::uint64_t now_ms) noexcept;
     bool input_expected_ = false, input_ready_ = false, input_consumed_ = false,
          input_truncated_ = false;
     std::unique_ptr<char[]> input_;

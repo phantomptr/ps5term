@@ -60,16 +60,17 @@ int main(int argc, char **argv)
         return 0;
     }
     char line[256];
-    assert(LinuxBridge::command_line("df\n-h\n/", line, sizeof line));
-    assert(std::string(line) == "'df' '-h' '/'");
+    assert(LinuxBridge::command_line("free\n-h", line, sizeof line));
+    assert(std::string(line) == "'free' '-h'");
     assert(LinuxBridge::command_line("notify\nit's; rm -rf $HOME | x", line, sizeof line));
     assert(std::string(line) == "'notify' 'it'\\''s; rm -rf $HOME | x'");
     assert(!LinuxBridge::command_line("rm\n-rf\n/data", line, sizeof line));
     assert(!LinuxBridge::command_line("", line, sizeof line));
-    assert(!LinuxBridge::command_line("df;ls", line, sizeof line));
+    assert(!LinuxBridge::command_line("free;ls", line, sizeof line));
     assert(!LinuxBridge::command_line("notify\na\tb", line, sizeof line)); // control bytes
-    assert(!LinuxBridge::command_line("df\n/", line, 8));
-    assert(LinuxBridge::permitted("temps") && !LinuxBridge::permitted("temp") &&
+    assert(!LinuxBridge::command_line("free\n-h", line, 8));
+    assert(LinuxBridge::permitted("games") && !LinuxBridge::permitted("game") &&
+           !LinuxBridge::permitted("df") && !LinuxBridge::permitted("temps") &&
            !LinuxBridge::permitted("cat") && !LinuxBridge::permitted(""));
 
     char pattern[] = "/tmp/ps5term-bridge-XXXXXX";
@@ -79,22 +80,24 @@ int main(int argc, char **argv)
     std::uint64_t now = 1000000;
     bridge.tick(now); // creates the folder
     assert(fs::is_directory(directory));
-    auto reply = ask(bridge, directory, "101.1", "df\n-h\n/\n", now);
-    assert(reply.status == 0 && reply.out.find("Mounted on") != std::string::npos);
+    auto reply = ask(bridge, directory, "101.1", "free\n-h\n", now);
+    assert(reply.status == 0 && reply.out.find("Mem:") != std::string::npos);
     reply = ask(bridge, directory, "102.1", "notify\nhello from Linux\n", now);
     assert(reply.status == 1 && reply.out.find("did not accept") != std::string::npos);
     reply = ask(bridge, directory, "103.1", "rm\n-rf\n/data\n", now);
     assert(reply.status == 2 && reply.out.find("commands are:") != std::string::npos);
-    reply = ask(bridge, directory, "104.1", "df\n/definitely/not/here\n", now);
-    assert(reply.status == 1 && reply.out.find("df: /definitely/not/here") != std::string::npos);
+    reply = ask(bridge, directory, "104.1", "free\n--nonsense\n", now);
+    assert(reply.status == 2 && reply.out.find("usage: free") != std::string::npos);
+    reply = ask(bridge, directory, "104.2", "df\n-h\n", now); // no longer offered
+    assert(reply.status == 2 && reply.out.find("commands are:") != std::string::npos);
     reply = ask(bridge, directory, "105.1", std::string(5000, 'x'), now); // too large
     assert(reply.status == 2);
     // The guest's quoting cannot reach the shell: this is one argument to notify.
-    reply = ask(bridge, directory, "106.1", "notify\nx' ; df / ; echo '\n", now);
-    assert(reply.status == 1 && reply.out.find("Mounted on") == std::string::npos);
+    reply = ask(bridge, directory, "106.1", "notify\nx' ; free -h ; echo '\n", now);
+    assert(reply.status == 1 && reply.out.find("Mem:") == std::string::npos);
     // Names that are not requests are left alone and never answered.
-    std::ofstream(directory / ".hidden.req") << "df\n";
-    std::ofstream(directory / "bad name.req") << "df\n";
+    std::ofstream(directory / ".hidden.req") << "uptime\n";
+    std::ofstream(directory / "bad name.req") << "uptime\n";
     std::ofstream(directory / "notes.txt") << "keep";
     for (unsigned i = 0; i < 20; ++i)
         bridge.tick(now += 300000);
@@ -111,7 +114,7 @@ int main(int argc, char **argv)
     for (const char *id : {"201.1", "202.1", "203.1"})
         assert(slurp(directory / (std::string(id) + ".status")) == "0\n");
     // Linux stopped: answers and requests nobody will read are removed; other files stay.
-    std::ofstream(directory / "301.1.req") << "df\n";
+    std::ofstream(directory / "301.1.req") << "uptime\n";
     bridge.stop();
     assert(!fs::exists(directory / "201.1.out") && !fs::exists(directory / "203.1.status") &&
            !fs::exists(directory / "301.1.req"));

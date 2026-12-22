@@ -24,7 +24,7 @@
     "root-riscv64.bin": {
       "source": "rootfs.ext2",
       "bytes": 16777216,
-      "sha256": "68afbd4be164c7369fab7299b33e9eed372d8020cafe584a7cb8663d0e32f5ca"
+      "sha256": "03aa1b53786942329207b0146c6788abbe93fbc9598bedbe1ff082486cf4cd63"
     },
     "data-seed.ext2": {
       "source": "data-seed.ext2",

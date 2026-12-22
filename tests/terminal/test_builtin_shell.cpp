@@ -66,43 +66,19 @@ int main()
         assert(a.exit_status() == 1);
     }
     {
-        // top: one frame into a pipe; in the terminal it repeats until interrupted.
-        auto frame = run(a, "top | cat");
-        assert(frame.find("PID   CPU%") != std::string::npos &&
-               frame.find("\033[2J") == std::string::npos && frame.find("Ctrl+C") == std::string::npos);
-        assert(a.submit("top"));
-        std::string live;
-        char bytes[512];
-        for (unsigned i = 0; i < 50; ++i)
-        {
-            a.tick();
-            while (auto n = a.read(bytes, sizeof bytes))
-                live.append(bytes, n);
-        }
-        assert(a.busy() && live.find("\033[H\033[2J") == 0 &&
-               live.find("Ctrl+C") != std::string::npos);
-        assert(a.interrupt());
-        drain(a);
-        assert(!a.busy() && a.exit_status() == 130);
-        assert(run(a, "top -x").find("usage: top") != std::string::npos);
         const auto report = run(a, "report");
         assert(report.find("PS5Term:   development") == 0 &&
                report.find("Model:") != std::string::npos && a.exit_status() == 0);
     }
     {
-        // PS5 commands. On a host: df works on real filesystems; the PS5-only ones say so.
-        auto text = run(a, "df -h /");
-        assert(text.find("Mounted on") != std::string::npos && text.find('%') != std::string::npos);
-        assert(a.exit_status() == 0);
-        assert(run(a, "df /definitely/not/here").find("df: /definitely/not/here") !=
-               std::string::npos);
-        assert(a.exit_status() == 1);
-        assert(run(a, "df").find("Mounted on") != std::string::npos && a.exit_status() == 0);
-        assert(run(a, "df -x").find("usage: df") != std::string::npos);
+        // PS5 commands. On a host there is no PS5 to notify.
         assert(run(a, "notify").find("usage: notify TEXT") != std::string::npos);
         assert(run(a, "notify hello there").find("did not accept") != std::string::npos);
         assert(a.exit_status() == 1);
-        assert(run(a, "temps").find("did not report") != std::string::npos);
+        // Refused by the PS5's app sandbox, so not offered: no half-working commands.
+        for (const char *gone : {"df", "temps", "top"})
+            assert(run(a, gone).find("Unknown command") != std::string::npos);
+        std::string text;
         // games: a made-up PS5 tree; ids only from title folders, names from param.json.
         fs::create_directories(directory / "ps5/user/app/PPSA01234");
         fs::create_directories(directory / "ps5/user/app/CUSA00001");

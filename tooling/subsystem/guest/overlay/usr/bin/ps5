@@ -1,15 +1,13 @@
 #!/bin/sh
 # PS5Term GPL-3.0-or-later. A few PS5 commands from inside Linux, for scripts:
 #   ps5 notify TEXT     a pop-up on the PS5's screen
-#   ps5 temps           CPU and SoC temperature
-#   ps5 df [-h] [PATH]  free space on the PS5's drives (PATH is a PS5 path)
-#   ps5 games           installed titles
+#   ps5 games           titles the app can see (homebrew, extended storage)
 #   ps5 sysinfo | uptime | free [-h]
 # The request goes through the shared folder (/mnt/ps5) to the PS5Term app, which answers
 # only these commands. The exit status is the command's own.
 set -u
 usage() {
- echo 'usage: ps5 notify TEXT | temps | df [-h] [PATH] | games | sysinfo | uptime | free [-h]' >&2
+ echo 'usage: ps5 notify TEXT | games | sysinfo | uptime | free [-h]' >&2
  exit 2
 }
 [ "$#" -gt 0 ] || usage
