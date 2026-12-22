@@ -428,6 +428,8 @@ done
 bash "$root/tools/build-run-payload.sh"
 # `lx` hands this runner to the same loader: Linux programs on the PS5's own CPU.
 bash "$root/tools/build-native-linux.sh"
+# `ps5tool` lists installed titles and starts one; it goes to the same loader.
+bash "$root/tools/build-ps5-tools.sh"
 mkdir -p "$app/assets"
 cp "$build/generated/build-info.json" "$app/assets/build-info.json"
 python3 "$root/tools/app_distribution.py" --root "$root" --app "$app"
