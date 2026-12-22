@@ -49,7 +49,7 @@ ROOT` install a system (`alpine`, `ubuntu`, or an archive already on the console
 much memory to keep for programs' code (256 unless said; see the limits below); `-t` list every
 system call on the screen, `-T FILE` into a file; `-x FILE` a line for every program that ends
 with a status other than 0, with its last system calls (a crash always leaves a report in
-`/data/ps5term/crash`); `-d FOLDER` and `-D FOLDER` test what
+`/data/ps5term/crash`, which keeps the last twenty); `-d FOLDER` and `-D FOLDER` test what
 this console allows; `-k PID...` end processes of an earlier run that are stuck.
 
 ## What was tried on a console
@@ -127,7 +127,7 @@ Not tried: anything graphical or running for hours; other firmware; other consol
 - **The network as Linux describes it** is a loopback and one interface, `eth0`, with the
   console's address; changes are not announced. An epoll descriptor is not handed down to a
   forked process.
-- **A local socket with a name** is kept in the PS5's `/system_tmp` with a stand-in file at
+- **A local socket with a name** is kept in the PS5's `/system_tmp/lxrun` with a stand-in file at
   the path the program gave (the PS5's `/data` cannot hold one).
 - **Memory mapped from a file is a copy**: changes are not written back to the file.
 - **Other systems.** `lx` knows Alpine, Ubuntu, Debian and Fedora; any other system's root

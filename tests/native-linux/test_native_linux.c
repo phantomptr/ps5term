@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../tooling/native-linux/linedisc.h"
 #include "../../tooling/native-linux/unpack.h"
 #include "../../tooling/native-linux/x86len.h"
 #include "unpack_fixture.inc"
@@ -191,10 +192,102 @@ static void unpack(void)
     assert(gzip_layout((const uint8_t *)"not gzip at all, no", 19, &at, &size) == -1);
 }
 
+/* The line discipline: what was typed, what the reader gets, what is echoed, which signals. */
+static struct typed
+{
+    uint8_t read[4096], echo[4096];
+    size_t nread, necho;
+    int signals[8], nsignals, echo_at_signal;
+} seen;
+static void to_reader(void *context, const uint8_t *bytes, size_t size)
+{
+    (void)context;
+    memcpy(seen.read + seen.nread, bytes, size);
+    seen.nread += size;
+}
+static void to_echo(void *context, const uint8_t *bytes, size_t size)
+{
+    (void)context;
+    memcpy(seen.echo + seen.necho, bytes, size);
+    seen.necho += size;
+}
+static void to_signal(void *context, int number)
+{
+    (void)context;
+    seen.echo_at_signal = (int)seen.necho;
+    seen.signals[seen.nsignals++] = number;
+}
+static uint8_t line_typed[64];
+static uint16_t line_held;
+static void type(uint32_t lflag, uint32_t iflag, const char *keys, size_t size)
+{
+    static const uint8_t cc[19] = {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22};
+    struct linedisc line = {iflag, LD_OPOST | LD_ONLCR, lflag, cc, line_typed, &line_held, sizeof line_typed, NULL, to_reader, to_echo, to_signal};
+    memset(&seen, 0, sizeof seen);
+    linedisc_input(&line, (const uint8_t *)keys, size);
+}
+#define TYPE(lflag, iflag, keys) type(lflag, iflag, keys, sizeof keys - 1)
+#define READ_IS(text) (seen.nread == sizeof text - 1 && !memcmp(seen.read, text, sizeof text - 1))
+#define ECHO_IS(text) (seen.necho == sizeof text - 1 && !memcmp(seen.echo, text, sizeof text - 1))
+static void terminal_lines(void)
+{
+    const uint32_t cooked = LD_ISIG | LD_ICANON | LD_ECHO | LD_ECHOE | LD_ECHOCTL | LD_IEXTEN;
+    line_held = 0;
+    TYPE(cooked, LD_ICRNL, "abc\177d\r"); /* a line, with one character taken back; Enter is a carriage return */
+    assert(READ_IS("abd\n") && ECHO_IS("abc\b \bd\r\n") && line_held == 0);
+    TYPE(cooked, LD_ICRNL, "half"); /* nothing is read until the line ends */
+    assert(seen.nread == 0 && ECHO_IS("half") && line_held == 4);
+    TYPE(cooked, LD_ICRNL, " more\n");
+    assert(READ_IS("half more\n"));
+    TYPE(cooked, 0, "one two  \027x\n"); /* Ctrl+W takes back a word and the blanks after it */
+    assert(READ_IS("one x\n"));
+    TYPE(cooked, 0, "gone\025kept\n"); /* Ctrl+U takes back the line */
+    assert(READ_IS("kept\n"));
+    TYPE(cooked, 0, "a\303\251\177\n"); /* a two-byte character goes as one */
+    assert(READ_IS("a\n"));
+    TYPE(cooked, 0, "\001\n"); /* a control character is shown as ^A, and read as itself */
+    assert(READ_IS("\001\n") && ECHO_IS("^A\r\n"));
+    TYPE(cooked, 0, "typed\003"); /* Ctrl+C: a signal, sent before its echo; what was typed is dropped */
+    assert(seen.nsignals == 1 && seen.signals[0] == 2 && seen.nread == 0 && line_held == 0 && seen.echo_at_signal == 5 && seen.necho == 7);
+    TYPE(cooked, 0, "\034\032");
+    assert(seen.nsignals == 2 && seen.signals[0] == 3 && seen.signals[1] == 20);
+    TYPE(cooked, 0, "\004"); /* Ctrl+D with nothing typed: the mark the reading side turns into "end" */
+    assert(READ_IS("\004") && seen.necho == 0);
+    TYPE(cooked, 0, "part\004"); /* ...with something typed: that, without a line end */
+    assert(READ_IS("part") && line_held == 0);
+    TYPE(cooked & ~LD_ISIG, 0, "\003\n"); /* signals off: Ctrl+C is a character */
+    assert(READ_IS("\003\n") && seen.nsignals == 0);
+    TYPE(cooked & ~LD_ECHO, 0, "secret\n"); /* a password prompt */
+    assert(READ_IS("secret\n") && seen.necho == 0);
+    TYPE((cooked & ~LD_ECHO) | LD_ECHONL, 0, "secret\n");
+    assert(ECHO_IS("\r\n"));
+    /* single keys (what a shell's own line editor asks for): as they come, nothing collected */
+    TYPE(LD_ISIG, LD_ICRNL, "x\r\177\004");
+    assert(READ_IS("x\n\177\004") && seen.necho == 0 && line_held == 0);
+    TYPE(0, 0, "\003\r");
+    assert(READ_IS("\003\r") && seen.nsignals == 0);
+    TYPE(0, LD_IGNCR, "a\rb");
+    assert(READ_IS("ab"));
+    TYPE(0, LD_INLCR | LD_ISTRIP, "\n\341");
+    assert(READ_IS("\ra"));
+    /* a line longer than there is room for: cut, but it still ends, and nothing is written past the room */
+    char longer[200];
+    memset(longer, 'z', sizeof longer);
+    longer[sizeof longer - 1] = '\n';
+    type(cooked, 0, longer, sizeof longer);
+    assert(seen.nread == sizeof line_typed && seen.read[seen.nread - 1] == '\n' && seen.read[0] == 'z' && line_held == 0);
+    /* more single keys at once than the batch holds */
+    static char many[3000];
+    memset(many, 'k', sizeof many);
+    type(0, 0, many, sizeof many);
+    assert(seen.nread == sizeof many);
+}
+
 int main(void)
 {
     lengths();
     unpack();
-    puts("PASS: instruction lengths; SHA-256, gzip and tar for the native Linux runner");
+    terminal_lines();
+    puts("PASS: instruction lengths; SHA-256, gzip and tar; terminal line editing, for the native Linux runner");
     return 0;
 }

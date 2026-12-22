@@ -112,7 +112,19 @@ int main()
         assert(run(a, "launch").find("usage") != std::string::npos);
         assert(run(a, "launch PPSA00000").find("no titles tool") != std::string::npos);
         assert(run(a, "games --all").find("no titles tool") != std::string::npos);
-        assert(run(a, "lx --export alpine x.zip").find("no Linux runner") != std::string::npos);
+        // What was typed is checked before the runner is asked for, so these are told apart.
+        assert(run(a, "lx --export alpine x.zip").find(".tar.gz") != std::string::npos);
+        for (const char *command :
+             {"lx --export Bad x.tar.gz", "lx --import -a x.tar.gz", "lx --import a/../b x.tar.gz",
+              "lx --import seventeen-letters x.tar.gz", "lx --export alpine", "lx --in", "lx --in A",
+              "lx --install nosuch", "share a b", "web 1 2", "web 65536", "web 4294968320",
+              "web 80", "mosh -p", "launch A B"})
+            assert(run(a, command).find("usage") != std::string::npos && a.exit_status() == 2);
+        assert(run(a, "lx --export alpine x.tar.gz").find("no Linux runner") != std::string::npos);
+        assert(run(a, "lx --import work x.tar.gz").find("no Linux runner") != std::string::npos);
+        assert(run(a, "lx --in work").find("no Linux runner") != std::string::npos);
+        assert(run(a, "web 7681").find("no Linux runner") != std::string::npos);
+        assert(run(a, "share folder").find("no Linux runner") != std::string::npos);
         assert(run(a, "help").find("share [FOLDER]") != std::string::npos);
         // linux-port: the owner's list of ports opened into Linux.
         fs::create_directories(directory / "ps5/data/ps5term");

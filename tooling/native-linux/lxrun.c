@@ -43,6 +43,7 @@
 #include <unistd.h>
 #include "x86len.h"
 #include "unpack.h"
+#include "linedisc.h"
 
 /* The saved registers in the signal context, as indexes of 8-byte words (firmware 13.60,
  * measured: the layout is FreeBSD's, 0x30 bytes further in). */
@@ -1039,6 +1040,7 @@ struct terminal {
     /* for a pseudo-terminal (see pty_input): */
     volatile int used, busy;
     int owner;            /* the process that made it: the terminal is there while that one holds the master */
+    volatile int slaves;  /* descriptors of the slave's end, in every process (see slave_gone) */
     uint16_t held;        /* bytes of the line being typed */
     uint8_t typed[1024];
 };
@@ -1056,6 +1058,8 @@ static int16_t event_peer[1024]; /* for an event descriptor: the hidden end its 
 static uint8_t fd_kinds[1024];
 static int fd_high = 2; /* the highest descriptor seen, so that exec need not ask about all 1024 */
 static uint8_t fd_term[1024]; /* which terminal a descriptor of kind FD_TERMINAL or FD_PTY is on */
+static struct { uint64_t every_ns, next_ns; uint8_t realtime, no_wait; } timers[1024]; /* for a timer descriptor (see lx_timer_set) */
+static uint8_t once[1024]; /* watched by an epoll descriptor with EPOLLONESHOT */
 static int terminal_fd = -1;
 static int fd_kind(int fd) { return fd >= 0 && fd < 1024 ? fd_kinds[fd] : FD_PLAIN; }
 static struct terminal *term_of(int fd) /* the terminal a descriptor is on, for both ends of a pseudo-terminal */
@@ -1065,7 +1069,22 @@ static struct terminal *term_of(int fd) /* the terminal a descriptor is on, for 
 }
 static int fd_terminal(int fd) { return fd_kind(fd) == FD_TERMINAL && term_of(fd) != NULL; }
 /* What goes with a descriptor when it is duplicated. */
-static void fd_copy(int made, int from) { if (made >= 0 && made < 1024 && from >= 0 && from < 1024) { event_peer[made] = event_peer[from]; fd_term[made] = fd_term[from]; } }
+static void slave_added(int fd);
+static void fd_copy(int made, int from) { if (made >= 0 && made < 1024 && from >= 0 && from < 1024) { event_peer[made] = event_peer[from]; fd_term[made] = fd_term[from]; timers[made] = timers[from]; slave_added(made); } }
+/* Hang-up. The slave's end of a pseudo-terminal is counted over all processes; when the last
+ * descriptor of it goes, the socket is shut, so that whoever reads the master sees the end
+ * (as a terminal emulator expects when the shell exits). A process that is killed outright
+ * does not get to count down; then the master's holder learns of it as it would of any child. */
+static void slave_added(int fd) { if (fd >= 0 && fd < 1024 && fd_kinds[fd] == FD_TERMINAL && fd_term[fd] && terminals) __sync_fetch_and_add(&terminals[fd_term[fd]].slaves, 1); }
+static void slave_gone(int fd)
+{
+    if (fd < 0 || fd >= 1024 || fd_kinds[fd] != FD_TERMINAL || !fd_term[fd] || !terminals) return;
+    if (__sync_sub_and_fetch(&terminals[fd_term[fd]].slaves, 1) == 0) shutdown(fd, SHUT_RDWR);
+}
+static void slaves_all(int added) /* at fork (a copy of each) and when the process ends */
+{
+    for (int fd = 0; fd <= fd_high && fd < 1024; fd++) { if (added) slave_added(fd); else slave_gone(fd); }
+}
 /* A hidden descriptor is closed with the last descriptor that uses it. */
 static void peer_release(int fd)
 {
@@ -1074,7 +1093,11 @@ static void peer_release(int fd)
     event_peer[fd] = 0;
     for (int i = 0; i <= fd_high && i < 1024; i++) if (i != fd && event_peer[i] == peer && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY || fd_kinds[i] == FD_NETLINK)) others++;
     if (others) return;
-    if (fd_kinds[fd] == FD_PTY && terminals && fd_term[fd] && terminals[fd_term[fd]].owner == getpid()) terminals[fd_term[fd]].used = 0; /* not when a forked process closes its copy */
+    if (fd_kinds[fd] == FD_PTY && terminals && fd_term[fd] && terminals[fd_term[fd]].owner == getpid()) { /* not when a forked process closes its copy */
+        struct terminal *t = &terminals[fd_term[fd]];
+        if (t->foreground > 0) { kill(-t->foreground, SIGHUP); kill(-t->foreground, SIGCONT); } /* the terminal is gone: what ran on it is told */
+        t->used = 0;
+    }
     sys3(6, peer, 0, 0);
 }
 static void fd_mark(int fd, int kind) { if (fd >= 0 && fd < 1024) { fd_kinds[fd] = (uint8_t)kind; fd_term[fd] = 0; if (fd > fd_high) fd_high = fd; } }
@@ -1144,7 +1167,8 @@ static void terminal_tell(void)
 static void terminal_defaults(struct terminal *t)
 {
     static const uint8_t keys[19] = {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22};
-    memset(t, 0, sizeof *t);
+    memset(t, 0, __builtin_offsetof(struct terminal, used)); /* not who has it: that is settled by pty_open */
+    t->held = 0; t->slaves = 0;
     t->iflag = 0x100 | 0x400 | 0x4000; t->oflag = 1 | 4; t->cflag = 0xf | 0x30 | 0x80 | 0x400;
     t->lflag = 1 | 2 | 8 | 0x10 | 0x20 | 0x200 | 0x800 | 0x8000;
     memcpy(t->cc, keys, sizeof keys);
@@ -1209,14 +1233,16 @@ static long terminal_write(int fd, const uint8_t *bytes, size_t size)
 static long terminal_read(int fd, uint8_t *bytes, size_t size)
 {
     struct terminal *t = term_of(fd);
-    long got = result(read(fd, bytes, size));
-    if (fd_term[fd]) { /* a pseudo-terminal: its input was seen to as it was typed (pty_input); the one thing left is "end of input" */
-        if (got > 0 && (t->lflag & 2) && t->cc[4]) {
-            if (bytes[0] == t->cc[4]) return 0;
-            for (long i = 1; i < got; i++) if (bytes[i] == t->cc[4]) { /* a later one: what is before it now, the rest is dropped with it */ got = i; break; }
-        }
-        return got;
+    if (fd_term[fd] && (t->lflag & 2) && t->cc[4]) { /* a pseudo-terminal: its input was seen to as it was typed (pty_input); the one thing left is the mark for "end of input" */
+        long there = result(recv(fd, bytes, size, MSG_PEEK)); /* looked at first, so that nothing after the mark is taken with it */
+        if (there <= 0) return there;
+        long upto = there;
+        for (long i = 0; i < there; i++) if (bytes[i] == t->cc[4]) { upto = i; break; }
+        if (upto == 0) { uint8_t mark; if (read(fd, &mark, 1) < 0) return -lx_errno(errno); return 0; }
+        return result(read(fd, bytes, (size_t)upto));
     }
+    long got = result(read(fd, bytes, size));
+    if (fd_term[fd]) return got;
     if (got > 0 && (t->iflag & 0x100)) for (long i = 0; i < got; i++) if (bytes[i] == '\r') bytes[i] = '\n';
     return got;
 }
@@ -1234,16 +1260,17 @@ static long pty_open(int flags)
     int pair[2], number = 0;
     if (!terminals) return -6;
     for (int i = 1; i < TERMINALS; i++) if (terminals[i].used && terminals[i].owner > 0 && kill(terminals[i].owner, 0) != 0 && errno == ESRCH) terminals[i].used = 0; /* its maker is gone */
-    for (int i = 1; i < TERMINALS && !number; i++) if (__sync_bool_compare_and_swap(&terminals[i].used, 0, 1)) number = i;
+    for (int i = 1; i < TERMINALS && !number; i++) if (__sync_bool_compare_and_swap(&terminals[i].used, 0, 1)) { terminals[i].owner = getpid(); number = i; } /* its owner at once: a slot whose owner is gone is taken back */
     if (!number) return -28;
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) { terminals[number].used = 0; return -lx_errno(errno); }
     int hidden = fcntl(pair[1], F_DUPFD, 720);
     close(pair[1]);
     if (hidden < 0) { close(pair[0]); terminals[number].used = 0; return -24; }
+    int room = 256 * 1024; /* what is typed, or pasted, in one go fits */
+    setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &room, sizeof room); setsockopt(hidden, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
     int fd = settle(pair[0]);
     if (fd >= 1024) { close(fd); close(hidden); terminals[number].used = 0; return -24; }
     terminal_defaults(&terminals[number]);
-    terminals[number].owner = getpid();
     fd_mark(fd, FD_PTY); folder_forget(fd); fd_path_set(fd, NULL);
     fd_term[fd] = (uint8_t)number;
     event_peer[fd] = (int16_t)hidden;
@@ -1270,6 +1297,7 @@ static long pty_slave_open(int number, int flags)
     fd_mark(fd, FD_TERMINAL); folder_forget(fd); fd_path_set(fd, NULL);
     fd_term[fd] = (uint8_t)number;
     event_peer[fd] = 0;
+    slave_added(fd);
     if (flags & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
     if (flags & 0x80000) fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (!(flags & 0x100) && my_terminal < 0 && getsid(0) == getpid()) { my_terminal = number; terminals[number].foreground = getpgrp(); } /* not O_NOCTTY, by a session leader without one */
@@ -1278,71 +1306,35 @@ static long pty_slave_open(int number, int flags)
 static void pty_put(int to, const uint8_t *bytes, size_t size)
 {
     for (size_t put = 0; put < size;) {
-        ssize_t wrote = write(to, bytes + put, size - put);
-        if (wrote <= 0) { if (wrote < 0 && errno == EINTR) continue; return; } /* nobody at the other end, or it is full and this end does not wait */
+        ssize_t wrote = send(to, bytes + put, size - put, MSG_NOSIGNAL);
+        if (wrote < 0 && errno == EINTR) continue;
+        if (wrote < 0 && errno == EAGAIN) { /* full, and this end does not wait: give the reader a little time rather than lose what was typed */
+            struct pollfd room = {to, POLLOUT, 0};
+            if (poll(&room, 1, 2000) > 0) continue;
+        }
+        if (wrote <= 0) return; /* nobody at the other end */
         put += (size_t)wrote;
     }
 }
-static void pty_echo(struct terminal *t, int to, uint8_t byte)
+/* What the master is written goes through the line discipline (linedisc.h): to the slave's
+ * reader, back to the master as echo, or to the terminal's foreground group as a signal. */
+struct pty_ends { int master, echo_to; struct terminal *terminal; };
+static void pty_to_reader(void *context, const uint8_t *bytes, size_t size) { pty_put(((struct pty_ends *)context)->master, bytes, size); }
+/* Echo is for show and is read by the very process that is typing: it never waits (waiting could not end), and is dropped when there is no room. */
+static void pty_echo(void *context, const uint8_t *bytes, size_t size) { send(((struct pty_ends *)context)->echo_to, bytes, size, MSG_DONTWAIT | MSG_NOSIGNAL); }
+static void pty_signal(void *context, int lx)
 {
-    uint8_t out[2];
-    size_t n = 0;
-    if (!(t->lflag & 8) && !(byte == '\n' && (t->lflag & 0x40))) return; /* ECHO, or ECHONL for a line feed */
-    if (byte == '\n') { if ((t->oflag & 5) == 5) out[n++] = '\r'; out[n++] = '\n'; }
-    else if (((byte < 32 && byte != '\t') || byte == 127) && (t->lflag & 0x200)) { out[n++] = '^'; out[n++] = byte ^ 64; } /* ECHOCTL */
-    else out[n++] = byte;
-    pty_put(to, out, n);
-}
-static void pty_rub(struct terminal *t, int to)
-{
-    if (!t->held) return;
-    uint8_t gone = t->typed[--t->held];
-    if ((gone & 0xc0) == 0x80) { while (t->held && (t->typed[t->held - 1] & 0xc0) == 0x80) t->held--; if (t->held) t->held--; } /* the whole of a UTF-8 character */
-    if ((t->lflag & 0x18) == 0x18) pty_put(to, (const uint8_t *)"\b \b\b \b", (gone < 32 || gone == 127) && (t->lflag & 0x200) ? 6 : 3); /* ECHO and ECHOE */
+    struct terminal *t = ((struct pty_ends *)context)->terminal;
+    if (t->foreground > 0 && to_bsd[lx]) kill(-t->foreground, to_bsd[lx]);
 }
 static long pty_input(int fd, const uint8_t *bytes, size_t size)
 {
     struct terminal *t = term_of(fd);
-    int echo_to = event_peer[fd];
-    uint8_t plain[1024];
-    size_t ready = 0;
-    if (!t || echo_to <= 0) return -5;
+    struct pty_ends ends = {fd, fd >= 0 && fd < 1024 ? event_peer[fd] : 0, t};
+    if (!t || ends.echo_to <= 0) return -5;
     while (__sync_lock_test_and_set(&t->busy, 1)) sys3(331, 0, 0, 0);
-    for (size_t i = 0; i < size; i++) {
-        uint8_t c = bytes[i];
-        if (t->iflag & 0x20) c &= 0x7f; /* ISTRIP */
-        if (c == '\r') { if (t->iflag & 0x80) continue; if (t->iflag & 0x100) c = '\n'; } /* IGNCR, ICRNL */
-        else if (c == '\n' && (t->iflag & 0x40)) c = '\r'; /* INLCR */
-        if ((t->lflag & 1) && c && (c == t->cc[0] || c == t->cc[1] || c == t->cc[10])) { /* ISIG: interrupt, quit, suspend */
-            int lx = c == t->cc[0] ? 2 : c == t->cc[1] ? 3 : 20;
-            pty_echo(t, echo_to, c);
-            if (!(t->lflag & 0x80)) { t->held = 0; ready = 0; } /* NOFLSH */
-            if (t->foreground > 0 && to_bsd[lx]) kill(-t->foreground, to_bsd[lx]);
-            continue;
-        }
-        if (!(t->lflag & 2)) { /* not ICANON: as it comes */
-            if (ready == sizeof plain) { pty_put(fd, plain, ready); ready = 0; }
-            plain[ready++] = c;
-            pty_echo(t, echo_to, c);
-            continue;
-        }
-        if (c && c == t->cc[2]) { pty_rub(t, echo_to); continue; }                                  /* erase */
-        if (c && c == t->cc[3]) { while (t->held) pty_rub(t, echo_to); continue; }                  /* kill */
-        if (c && c == t->cc[14] && (t->lflag & 0x8000)) {                                           /* word erase */
-            while (t->held && t->typed[t->held - 1] == ' ') pty_rub(t, echo_to);
-            while (t->held && t->typed[t->held - 1] != ' ') pty_rub(t, echo_to);
-            continue;
-        }
-        if (c && c == t->cc[4]) { /* end of input: what is typed so far goes as it is; with nothing typed, the reader is told "end" (see terminal_read) */
-            if (t->held) pty_put(fd, t->typed, t->held); else pty_put(fd, &c, 1);
-            t->held = 0;
-            continue;
-        }
-        if (t->held < sizeof t->typed - 1) t->typed[t->held++] = c;
-        pty_echo(t, echo_to, c);
-        if (c == '\n' || (c && (c == t->cc[11] || c == t->cc[16]))) { pty_put(fd, t->typed, t->held); t->held = 0; }
-    }
-    if (ready) pty_put(fd, plain, ready);
+    struct linedisc line = {t->iflag, t->oflag, t->lflag, t->cc, t->typed, &t->held, sizeof t->typed, &ends, pty_to_reader, pty_echo, pty_signal};
+    linedisc_input(&line, bytes, size);
     __sync_lock_release(&t->busy);
     return (long)size;
 }
@@ -1360,6 +1352,17 @@ static long lx_ioctl(int fd, unsigned long request, uint64_t argument)
     if (request >= 0x8910 && request <= 0x8942 && argument) { /* about a network interface, by name or number (see netlink_request for the two there are) */
         struct { char name[16]; union { int32_t number; int16_t flags; struct { uint16_t family, port; uint32_t address; } in; uint8_t raw[24]; }; } *ask = (void *)argument;
         int which = !strcmp(ask->name, "lo") ? 1 : !strcmp(ask->name, "eth0") ? 2 : 0;
+        if (request == 0x8912) { /* SIOCGIFCONF: {length, where}: the list of interfaces with their addresses */
+            struct { int32_t length, pad; uint8_t *list; } *all = (void *)argument;
+            int room = all->length / 40, made = 0;
+            for (int i = 1; i <= 2 && all->list && made < room; i++, made++) {
+                uint8_t *one = all->list + made * 40;
+                uint32_t address = i == 1 ? 0x0100007f : console_address();
+                memset(one, 0, 40); strcpy((char *)one, i == 1 ? "lo" : "eth0"); one[16] = 2; memcpy(one + 20, &address, 4);
+            }
+            all->length = (all->list ? made : 2) * 40;
+            return 0;
+        }
         if (request == 0x8910) { if (ask->number != 1 && ask->number != 2) return -19; strcpy(ask->name, ask->number == 1 ? "lo" : "eth0"); return 0; } /* SIOCGIFNAME */
         if (!which) return -19;
         memset(ask->raw, 0, sizeof ask->raw);
@@ -1491,6 +1494,7 @@ static void sync_action(int lx)
 static void default_action(int bsd)
 {
     if (bsd == SIGCHLD || bsd == SIGURG || bsd == SIGWINCH || bsd == SIGCONT || bsd == SIGIO) return;
+    if (bsd != SIGTSTP && bsd != SIGTTIN && bsd != SIGTTOU && bsd != SIGSTOP) slaves_all(0); /* about to end */
     terminal_end();
     host_action(bsd, NULL);
     uint32_t none[4] = {0, 0, 0, 0};
@@ -1667,11 +1671,19 @@ static void crash_report(int sig, int lx, const uint64_t *context, uint64_t touc
     uint64_t rip = context[R_RIP], rsp = context[R_RSP];
     int file = -1;
     mkdir("/data/ps5term/crash", 0777);
-    snprintf(path, sizeof path, "/data/ps5term/crash/lx-%lld-%d.txt", (long long)time(NULL), my_pid);
+    /* Twenty places, the oldest written over: a test suite that crashes on purpose does not fill the disk. */
+    time_t oldest = 0;
+    for (int slot = 0; slot < 20; slot++) {
+        char candidate[96];
+        struct stat st;
+        snprintf(candidate, sizeof candidate, "/data/ps5term/crash/lx-%02d.txt", slot);
+        if (stat(candidate, &st) != 0) { strcpy(path, candidate); break; }
+        if (!slot || st.st_mtime < oldest) { oldest = st.st_mtime; strcpy(path, candidate); }
+    }
     file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     crash_line(file, 1, "[lxrun: %s crashed: %s]", exe_path, lx > 0 && lx < 12 ? names[lx] : "a signal");
     crash_line(file, 1, "[  at %s, touching 0x%llx]", where(rip, text, sizeof text), (unsigned long long)touched);
-    crash_line(file, 0, "process %d, PS5 signal %d (Linux %d), instruction at 0x%llx", my_pid, sig, lx, (unsigned long long)rip);
+    crash_line(file, 0, "process %d, PS5 signal %d (Linux %d), instruction at 0x%llx, at %lld seconds since 1970", my_pid, sig, lx, (unsigned long long)rip, (long long)time(NULL));
     crash_line(file, 0, "registers:");
     crash_line(file, 0, "  rax %016llx rbx %016llx rcx %016llx rdx %016llx", (unsigned long long)context[R_RAX], (unsigned long long)context[R_RBX], (unsigned long long)context[R_RCX], (unsigned long long)context[R_RDX]);
     crash_line(file, 0, "  rsi %016llx rdi %016llx rbp %016llx rsp %016llx", (unsigned long long)context[R_RSI], (unsigned long long)context[R_RDI], (unsigned long long)context[R_RBP], (unsigned long long)rsp);
@@ -1717,7 +1729,10 @@ static void on_fault(int sig, void *info, uint64_t *context)
         leave(context);
         return;
     }
+    static volatile int reporting; /* a fault while reading the crashed program's memory for the report: no second report */
+    if (__sync_lock_test_and_set(&reporting, 1)) { terminal_end(); _exit(128 + sig); }
     crash_report(sig, lx, context, address);
+    slaves_all(0);
     terminal_end();
     _exit(128 + sig);
 }
@@ -1841,6 +1856,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
     /* descriptors marked close-on-exec */
     uint64_t t0 = cycles(), t1, t2, t3;
     tables_busy = 0; threads_started = 0; /* this is the only thread; the call that led here took the lock and never returns */
+    me()->alt_stack = me()->alt_size = 0;  /* the old program's signal stack is not the new one's */
     for (int fd = 3; fd < 1024 && fd <= fd_high + 64; fd++) {
         if (fd == terminal_fd || fd == dead_fd || fd == say_fd || fd == exit_log || fd == plan.fd || fd == plan.loader_fd) continue;
         int flags = fcntl(fd, F_GETFD), kept_for = -1;
@@ -1849,6 +1865,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
             if (event_peer[i] == fd && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY || fd_kinds[i] == FD_NETLINK) && (fcntl(i, F_GETFD) & FD_CLOEXEC) == 0) kept_for = i;
         if (kept_for >= 0) continue;
         if (fd_kinds[fd] == FD_EVENT || fd_kinds[fd] == FD_PTY || fd_kinds[fd] == FD_NETLINK) peer_release(fd);
+        slave_gone(fd);
         close(fd); fd_mark(fd, FD_PLAIN); folder_forget(fd); fd_path_set(fd, NULL);
     }
     for (int lx = 1; lx <= 64; lx++) if (actions[lx].handler > 1) { memset(&actions[lx], 0, sizeof actions[lx]); sync_action(lx); }
@@ -2015,7 +2032,8 @@ static void socket_place(const char *host, char *real, size_t room)
 {
     uint64_t hash = 1469598103934665603ull;
     for (const char *p = host; *p; p++) hash = (hash ^ (uint8_t)*p) * 1099511628211ull;
-    snprintf(real, room, "/system_tmp/lx-%016llx", (unsigned long long)hash);
+    mkdir("/system_tmp/lxrun", 0700); /* its own folder: nobody else can put something at a name before it */
+    snprintf(real, room, "/system_tmp/lxrun/%016llx", (unsigned long long)hash);
 }
 static socklen_t address_in_for(const uint8_t *lx, socklen_t size, uint8_t *out, int binding, long *problem)
 {
@@ -2028,7 +2046,8 @@ static socklen_t address_in_for(const uint8_t *lx, socklen_t size, uint8_t *out,
         struct stat st;
         size_t length = size - 2 < sizeof path - 1 ? size - 2 : sizeof path - 1;
         memcpy(path, lx + 2, length); path[length] = 0;
-        if (root_len) { if (resolve(path, host, 0, NULL) != 0) host[0] = 0; }
+        if (!strncmp(path, "/system_tmp/lxrun/", 18)) host[0] = 0; /* an address the runner itself handed out (the sender of a datagram, say): as it is */
+        else if (root_len) { if (resolve(path, host, 0, NULL) != 0) host[0] = 0; }
         else if (path[0] == '/') snprintf(host, sizeof host, "%s", path);
         else { char here[PATHN]; if (!getcwd(here, sizeof here)) here[0] = 0; snprintf(host, sizeof host, "%s/%s", here, path); }
         if (host[0]) {
@@ -2052,6 +2071,18 @@ static socklen_t address_in_for(const uint8_t *lx, socklen_t size, uint8_t *out,
     return size;
 }
 static socklen_t address_in(const uint8_t *lx, socklen_t size, uint8_t *out) { return address_in_for(lx, size, out, 0, NULL); }
+/* Removing the stand-in removes the socket kept for it. */
+static void socket_unlinked(const char *host) { char real[64]; socket_place(host, real, sizeof real); unlink(real); }
+static void socket_forget(const uint8_t *lx, socklen_t size)
+{
+    char path[110], host[PATHN];
+    struct stat st;
+    if (!lx || size < 4 || lx[0] != 1 || lx[1] != 0) return;
+    size_t length = size - 2 < sizeof path - 1 ? size - 2 : sizeof path - 1;
+    memcpy(path, lx + 2, length); path[length] = 0;
+    if (root_len ? resolve(path, host, 0, NULL) != 0 : snprintf(host, sizeof host, "%s", path) >= (int)sizeof host) return;
+    if (lstat(host, &st) == 0 && socket_shaped(&st)) { unlink(host); socket_unlinked(host); }
+}
 static void address_out(const uint8_t *bsd, socklen_t size, uint8_t *lx, uint32_t *lx_size)
 {
     if (!lx || !lx_size) return;
@@ -2071,12 +2102,18 @@ static int message_flags(int lx)
 /* MSG_TRUNC on a receive: Linux answers with the whole length of the datagram, however small
  * the buffer (programs ask this way how much room the next one needs). Found by looking at
  * it without taking it. Returns that length, 0 if the flag is not there, or a -errno. */
-static long whole_length(int fd, int lx_flags)
+__attribute__((noinline)) static long whole_length(int fd, int lx_flags)
 {
-    uint8_t look[65536]; /* on the runner's own stack for this thread, which has room */
+    int type = 0;
+    socklen_t type_size = sizeof type;
     if (!(lx_flags & 0x20)) return 0;
-    ssize_t there = recv(fd, look, sizeof look, MSG_PEEK | (lx_flags & 0x40 ? MSG_DONTWAIT : 0));
-    return there < 0 ? -lx_errno(errno) : (long)there;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_size) != 0 || type == SOCK_STREAM) return 0; /* it means something else on a stream */
+    uint8_t *look = malloc(65536);
+    if (!look) return -12;
+    ssize_t there = recv(fd, look, 65536, MSG_PEEK | (lx_flags & 0x40 ? MSG_DONTWAIT : 0));
+    int why = errno;
+    free(look);
+    return there < 0 ? -lx_errno(why) : (long)there;
 }
 static int socket_option(int *level, int name)
 {
@@ -2226,6 +2263,7 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
         if ((int)a == 16) return (int)c == 0 ? netlink_open((int)b) : -93; /* AF_NETLINK: only the routing kind */
         int fd = settle(socket(family_in((int)a), (int)b & 0xf, (int)c));
         if (fd < 0) return -lx_errno(errno);
+        fd_mark(fd, FD_PLAIN);
         if (b & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
         if (b & 0x80000) fcntl(fd, F_SETFD, FD_CLOEXEC);
         return fd; }
@@ -2233,12 +2271,15 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
     case 49: { long problem = 0;
         size = address_in_for((void *)b, (socklen_t)c, address, 1, &problem);
         if (problem) return problem;
-        return result(bind((int)a, (void *)address, size)); }
+        if (bind((int)a, (void *)address, size) == 0) return 0;
+        int why = errno;
+        socket_forget((const uint8_t *)b, (socklen_t)c); /* the stand-in made for it goes again */
+        return -lx_errno(why); }
     case 50: return result(listen((int)a, (int)b));
     case 43: case 288: { /* accept, accept4 */
         int fd = accept((int)a, (void *)address, &size);
         if (fd < 0) return -lx_errno(errno);
-        lock_tables(); fd = settle(fd); unlock_tables();
+        lock_tables(); fd = settle(fd); fd_mark(fd, FD_PLAIN); unlock_tables();
         if (b) address_out(address, size, (void *)b, (uint32_t *)c);
         if (n == 288 && (d & 0x800)) fcntl(fd, F_SETFL, O_NONBLOCK);
         if (n == 288 && (d & 0x80000)) fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -2268,7 +2309,12 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
         if (whole < 0) return whole;
         ssize_t got = recvmsg((int)a, &h, message_flags((int)c));
         if (got < 0) return -lx_errno(errno);
-        if (whole > got) { got = whole; m->flags = 0x20; m->control_size = 0; return got; }
+        if (whole > got) { /* cut short: say so, with the sender all the same */
+            if (m->name && fd_kind((int)a) == FD_NETLINK) netlink_name(m->name, &m->name_size, 0);
+            else if (m->name) address_out(address, h.msg_namelen, m->name, &m->name_size);
+            m->flags = 0x20; m->control_size = 0;
+            return whole;
+        }
         if (m->name && fd_kind((int)a) == FD_NETLINK) netlink_name(m->name, &m->name_size, 0);
         else if (m->name) address_out(address, h.msg_namelen, m->name, &m->name_size);
         m->control_size = 0; m->flags = 0;
@@ -2318,6 +2364,8 @@ static long wait_status(int status)
 static long lx_fcntl(int fd, int command, uint64_t argument)
 {
     if (fd >= 0 && fd < 8 && fd_gone[fd]) return -9;
+    if (fd_kind(fd) == FD_TIMER && command == 4) { timers[fd].no_wait = (argument & 0x800) != 0; return 0; } /* F_SETFL: whether reads wait is kept here (a kqueue may not keep it) */
+    if (fd_kind(fd) == FD_TIMER && command == 3) return timers[fd].no_wait ? 0x800 | 2 : 2;
     switch (command) {
     case 0: case 1030: { int made = fcntl(fd, F_DUPFD, (int)argument); /* the PS5 has no one-step close-on-exec form */
         for (int v = (int)argument; made >= 0 && v < 8 && v < made; v++) /* a lower number the program closed, at or above the one asked for */
@@ -2350,6 +2398,7 @@ static void lx_exit(int code)
         line[size++] = '\n';
         write(exit_log, line, (size_t)size);
     }
+    slaves_all(0);
     terminal_end();
     set_fs(host_fs);
     fflush(NULL);
@@ -2514,11 +2563,15 @@ static long lx_epoll_ctl(int epfd, int op, int fd, const struct lx_epoll_event *
     if (fstat(fd, &st) != 0) return -9;
     if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) return -1; /* EPERM, as Linux says for a file */
     long failed = 0;
+    if (op == 3) for (int filter = -1; filter >= -2; filter--) { /* EPOLL_CTL_MOD: taken out and put back, so that every setting is the new one */
+        change = (struct kevent11){(uint64_t)fd, (int16_t)filter, 0x0002, 0, 0, 0};
+        sys6(363, epfd, (long)&change, 1, 0, 0, 0);
+    }
+    if (fd >= 0 && fd < 1024) once[fd] = (event->events & 0x40000000u) != 0; /* EPOLLONESHOT: see lx_epoll_wait */
     for (int filter = -1; filter >= -2; filter--) {
         int wanted = event->events & (filter == -1 ? 0x1 | 0x2000 : 0x4); /* EPOLLIN, EPOLLRDHUP; EPOLLOUT */
         uint16_t flags = 0x0001 | (wanted ? 0x0004 : 0x0008); /* EV_ADD, EV_ENABLE or EV_DISABLE */
         if (event->events & 0x80000000u) flags |= 0x0020;     /* EPOLLET: EV_CLEAR */
-        if (event->events & 0x40000000u) flags |= 0x0010;     /* EPOLLONESHOT */
         change = (struct kevent11){(uint64_t)fd, (int16_t)filter, flags, 0, 0, event->data};
         long r = sys6(363, epfd, (long)&change, 1, 0, 0, 0);
         if (r < 0 && wanted) failed = -lx_errno((int)-r);
@@ -2537,6 +2590,10 @@ static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long t
         uint32_t events = got[i].filter == -1 ? 0x1 : 0x4;
         if (got[i].flags & 0x8000) events |= got[i].filter == -1 ? 0x2000 | (got[i].data == 0 ? 0x10 : 0) : 0x10 | 0x8; /* EV_EOF: the other end is gone */
         if (got[i].flags & 0x4000) events |= 0x8;                                                                    /* EV_ERROR */
+        if (got[i].ident < 1024 && once[got[i].ident]) for (int filter = -1; filter >= -2; filter--) { /* one-shot: nothing more for this descriptor, reading or writing, until it is set again */
+            struct kevent11 off = {got[i].ident, (int16_t)filter, 0x0008, 0, 0, 0};
+            sys6(363, epfd, (long)&off, 1, 0, 0, 0);
+        }
         int same = -1;
         for (int k = 0; k < made && same < 0; k++) if (out[k].data == got[i].udata) same = k; /* read and write of one descriptor: one answer */
         if (same >= 0) out[same].events |= events;
@@ -2546,21 +2603,23 @@ static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long t
 }
 /* A timer descriptor (timerfd): a kqueue holding one timer. Reading it gives how many times
  * the timer went off since the last read. */
-static struct { uint64_t every_ns, next_ns; } timers[1024];
 static uint64_t now_ns(int realtime) { struct timespec t; clock_gettime(realtime ? CLOCK_REALTIME : CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static long lx_timer_set(int fd, int flags, const int64_t *want, int64_t *old)
 {
     if (fd_kind(fd) != FD_TIMER) return -22;
-    uint64_t now = now_ns(0);
+    uint64_t now = now_ns(0), every = 0, first = 0;
+    if (want) { /* read before `old` is written: a program may pass the same place for both */
+        if ((uint64_t)want[0] > 100000000000ull || (uint64_t)want[2] > 100000000000ull || (uint64_t)want[1] > 999999999 || (uint64_t)want[3] > 999999999) return -22;
+        every = (uint64_t)want[0] * 1000000000ull + (uint64_t)want[1]; first = (uint64_t)want[2] * 1000000000ull + (uint64_t)want[3];
+    }
     if (old) { uint64_t left = timers[fd].next_ns > now ? timers[fd].next_ns - now : 0;
         old[0] = (int64_t)(timers[fd].every_ns / 1000000000); old[1] = (int64_t)(timers[fd].every_ns % 1000000000); old[2] = (int64_t)(left / 1000000000); old[3] = (int64_t)(left % 1000000000); }
     if (!want) return 0;
-    uint64_t every = (uint64_t)want[0] * 1000000000ull + (uint64_t)want[1], first = (uint64_t)want[2] * 1000000000ull + (uint64_t)want[3];
     struct kevent11 change = {1, -7, 0x0002, 0, 0, 0}; /* EVFILT_TIMER, EV_DELETE */
     sys6(363, fd, (long)&change, 1, 0, 0, 0);
     timers[fd].every_ns = timers[fd].next_ns = 0;
     if (!first) return 0;
-    if (flags & 1) { uint64_t clock = now_ns(1); first = first > clock ? first - clock : 1; } /* TFD_TIMER_ABSTIME (taken as the real-time clock's) */
+    if (flags & 1) { uint64_t clock = now_ns(timers[fd].realtime); first = first > clock ? first - clock : 1; } /* TFD_TIMER_ABSTIME: a time on the timer's own clock */
     /* one shot first; a repeating timer is set again at each read (the first wait and the period may differ) */
     change = (struct kevent11){1, -7, 0x0001 | 0x0010, 0, (int64_t)((first + 999999) / 1000000), 0};
     long r = sys6(363, fd, (long)&change, 1, 0, 0, 0);
@@ -2573,8 +2632,7 @@ static long lx_timer_read(int fd, uint8_t *bytes, size_t size)
     struct kevent11 got;
     struct timespec none = {0, 0};
     if (size < 8) return -22;
-    int wait = !(fcntl(fd, F_GETFL) & O_NONBLOCK);
-    long count = sys6(363, fd, 0, 0, (long)&got, 1, wait ? 0 : (long)&none);
+    long count = sys6(363, fd, 0, 0, (long)&got, 1, timers[fd].no_wait ? (long)&none : 0);
     if (count < 0) return -lx_errno((int)-count);
     if (count == 0) return -11;
     uint64_t times = 1, now = now_ns(0);
@@ -2628,7 +2686,7 @@ static long lx_read(int fd, uint8_t *bytes, size_t size)
     case FD_NULL: return 0;
     case FD_ZERO: memset(bytes, 0, size); return (long)size;
     case FD_RANDOM: for (size_t i = 0; i < size; i++) bytes[i] = (uint8_t)arc4random(); return (long)size;
-    case FD_TERMINAL: if (terminal) return terminal_read(fd, bytes, size); /* fall through */
+    case FD_TERMINAL: if (term_of(fd)) return terminal_read(fd, bytes, size); /* fall through */
     default: return result(read(fd, bytes, size));
     }
 }
@@ -2697,7 +2755,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 257: return lx_open((int)a, (const char *)b, (int)c, (int)d);
     case 85: return lx_open(-100, (const char *)a, 0x241, (int)b); /* creat */
     case 3: if ((int)a == terminal_fd || (int)a == dead_fd || (a < 8 && fd_gone[a])) return -9;
-        peer_release((int)a);
+        peer_release((int)a); slave_gone((int)a);
         fd_mark((int)a, FD_PLAIN); folder_forget((int)a); fd_path_set((int)a, NULL);
         return lx_close((int)a);
     case 4: return lx_stat_at(-100, (const char *)a, (void *)b, 0);
@@ -2784,8 +2842,9 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (n == 295) return result(preadv((int)a, (const struct iovec *)b, (int)c, (off_t)d));
         return result(readv((int)a, (const struct iovec *)b, (int)c));
     case 20: if (fd_kind((int)a) >= FD_NULL && fd_kind((int)a) != FD_EVENT) { long total = 0; for (int i = 0; i < (int)c; i++) total += (long)((const struct iovec *)b)[i].iov_len; return total; }
-        if (fd_terminal((int)a) || fd_kind((int)a) == FD_PTY) { long total = 0;
-            for (int i = 0; i < (int)c; i++) { const struct iovec *v = &((const struct iovec *)b)[i]; long put = fd_kind((int)a) == FD_PTY ? pty_input((int)a, v->iov_base, v->iov_len) : terminal_write((int)a, v->iov_base, v->iov_len); if (put < 0) return total ? total : put; total += put; }
+        if (fd_terminal((int)a) || fd_kind((int)a) == FD_PTY || fd_kind((int)a) == FD_NETLINK) { long total = 0;
+            for (int i = 0; i < (int)c; i++) { const struct iovec *v = &((const struct iovec *)b)[i];
+                long put = fd_kind((int)a) == FD_PTY ? pty_input((int)a, v->iov_base, v->iov_len) : fd_kind((int)a) == FD_NETLINK ? netlink_request((int)a, v->iov_base, v->iov_len) : terminal_write((int)a, v->iov_base, v->iov_len); if (put < 0) return total ? total : put; total += put; }
             return total; }
         return result(writev((int)a, (const struct iovec *)b, (int)c));
     case 296: return result(pwritev((int)a, (const struct iovec *)b, (int)c, (off_t)d));
@@ -2802,8 +2861,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 213: case 291: return lx_kqueue(n == 291 && (a & 0x80000), FD_PLAIN); /* epoll_create, epoll_create1 */
     case 233: return lx_epoll_ctl((int)a, (int)b, (int)c, (const void *)d);
     case 232: case 281: return lx_epoll_wait((int)a, (void *)b, (int)c, (long)(int)d); /* epoll_wait, epoll_pwait */
-    case 441: { const int64_t *t = (const int64_t *)d; return lx_epoll_wait((int)a, (void *)b, (int)c, t ? t[0] * 1000 + t[1] / 1000000 : -1); } /* epoll_pwait2 */
-    case 283: { long made = lx_kqueue((int)b & 0x80000, FD_TIMER); if (made >= 0) { timers[made].every_ns = timers[made].next_ns = 0; if (b & 0x800) fcntl((int)made, F_SETFL, O_NONBLOCK); } return made; } /* timerfd_create */
+    case 441: { const int64_t *t = (const int64_t *)d; return lx_epoll_wait((int)a, (void *)b, (int)c, t ? t[0] * 1000 + (t[1] + 999999) / 1000000 : -1); } /* epoll_pwait2: a wait shorter than a millisecond is still a wait */
+    case 283: { long made = lx_kqueue((int)b & 0x80000, FD_TIMER); /* timerfd_create(clock, flags) */
+        if (made >= 0) { timers[made].every_ns = timers[made].next_ns = 0; timers[made].realtime = a == 0 || a == 8; timers[made].no_wait = (b & 0x800) != 0; }
+        return made; }
     case 286: return lx_timer_set((int)a, (int)b, (const int64_t *)c, (int64_t *)d); /* timerfd_settime */
     case 287: return lx_timer_set((int)a, 0, NULL, (int64_t *)b);                    /* timerfd_gettime */
     case 284: return lx_event_make(0);       /* eventfd */
@@ -2814,7 +2875,8 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 33: case 292: { /* dup2, dup3 */
         if ((int)a == (int)b) return n == 33 ? (long)b : -22;
         if ((int)b == terminal_fd || (int)b == dead_fd || (a < 8 && fd_gone[a])) return -9;
-        peer_release((int)b); /* what was at that number is closed by this */
+        if (fcntl((int)a, F_GETFD) < 0) return -9;
+        peer_release((int)b); slave_gone((int)b); /* what was at that number is closed by this */
         int made = dup2((int)a, (int)b);
         if (made >= 0 && b < 8) fd_gone[b] = 0;
         if (made >= 0) { fd_mark(made, fd_kind((int)a)); fd_copy(made, (int)a); folder_forget(made); fd_path_set(made, a < 1024 ? fd_paths[a] : NULL); if (n == 292 && (c & 0x80000)) fcntl(made, F_SETFD, FD_CLOEXEC); }
@@ -2891,8 +2953,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (use == AT_FDCWD) return result(mkdir(host, (mode_t)c | 0700));
         return raw(sys6(496, use, (long)host, (long)c | 0700, 0, 0, 0));
     case 84: ONE_PATH(0); return result(rmdir(host));
-    case 87: ONE_PATH(0); return result(unlink(host));
+    case 87: ONE_PATH(0); if (lstat(host, &st) == 0 && socket_shaped(&st)) socket_unlinked(host);
+        return result(unlink(host));
     case 263: dirfd = (int)a; path = (const char *)b; ONE_PATH(0);
+        if (use == AT_FDCWD && !(c & 0x200) && lstat(host, &st) == 0 && socket_shaped(&st)) socket_unlinked(host);
         if (use == AT_FDCWD) return result(c & 0x200 ? rmdir(host) : unlink(host));
         return raw(sys6(503, use, (long)host, c & 0x200 ? 0x800 : 0, 0, 0, 0));
     case 88: case 266: if (n == 266) dirfd = (int)b;
@@ -3056,6 +3120,8 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
     if (pid == 0) {
         set_gs(thread); /* the child is this thread alone */
         tables_busy = 0; thread_count = 1; thread->tid = getpid();
+        slaves_all(1); /* this process holds a copy of each */
+        for (int fd = 0; fd <= fd_high && fd < 1024; fd++) if (fd_kinds[fd] == FD_TIMER) fd_kinds[fd] = FD_PLAIN; /* a kqueue is not handed down: those numbers are free here */
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
         collected_signals = 1; caught_bsd = 0;
@@ -3365,30 +3431,32 @@ static uint8_t *fetch(const char *host, const char *path, size_t *size, size_t *
     return body;
 }
 static unsigned unpacked_files, unpacked_folders, unpacked_links, unpack_failures;
-static void not_written(const struct tar_entry *entry)
+static void not_written(const struct tar_entry *entry, const char *why)
 {
-    if (unpack_failures++ < 5) printf("  not written: %s%s (PS5 error %d)\n", entry->path, entry->type == '2' ? " (a link)" : entry->type == '5' ? " (a folder)" : "", errno);
+    if (unpack_failures++ < 5) printf("  not written: %s%s: %s\n", entry->path, entry->type == '2' ? " (a link)" : entry->type == '5' ? " (a folder)" : "", why ? why : strerror(errno));
 }
 static int unpack_entry(const struct tar_entry *entry, void *unused)
 {
     char guest[PATHN], host[PATHN];
     (void)unused;
-    if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { not_written(entry); return 0; }
+    if (entry->type == '3' || entry->type == '4' || entry->type == '6') return 0; /* devices and pipes: the runner provides the ones programs use */
+    if (snprintf(guest, sizeof guest, "/%s", entry->path[0] == '.' && entry->path[1] == '/' ? entry->path + 2 : entry->path) < (int)sizeof guest && device_kind(guest) != FD_PLAIN) return 0; /* a file standing where one of those is */
+    if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { not_written(entry, "its path cannot be followed"); return 0; }
     if (!strcmp(host, root)) return 0; /* "./" itself */
-    if (strncmp(host, root, root_len) != 0 || host[root_len] != '/') { not_written(entry); return 0; } /* through a link of the archive's own, out of the root: not written */
-    if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) not_written(entry); else unpacked_folders++; }
-    else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) not_written(entry); else unpacked_links++; }
+    if (strncmp(host, root, root_len) != 0 || host[root_len] != '/') { not_written(entry, "it would land outside the system's folder"); return 0; } /* through a link of the archive's own */
+    if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) not_written(entry, NULL); else unpacked_folders++; }
+    else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) not_written(entry, NULL); else unpacked_links++; }
     else if (entry->type == '1') {
         char other[PATHN], other_host[PATHN];
         unlink(host);
-        if (snprintf(other, sizeof other, "/%s", entry->link) >= (int)sizeof other || resolve(other, other_host, 0, NULL) != 0 || copy_file(other_host, host) != 0) not_written(entry);
+        if (snprintf(other, sizeof other, "/%s", entry->link) >= (int)sizeof other || resolve(other, other_host, 0, NULL) != 0 || copy_file(other_host, host) != 0) not_written(entry, NULL);
         else unpacked_files++;
     } else {
         unlink(host);
         int fd = open(host, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         size_t done = 0;
         while (fd >= 0 && done < entry->size) { ssize_t put = write(fd, entry->data + done, entry->size - done); if (put <= 0) break; done += (size_t)put; }
-        if (fd < 0 || done != entry->size || fchmod(fd, ((mode_t)entry->mode & 0777) | 0600) != 0) not_written(entry); else unpacked_files++;
+        if (fd < 0 || done != entry->size || fchmod(fd, ((mode_t)entry->mode & 0777) | 0600) != 0) not_written(entry, NULL); else unpacked_files++;
         if (fd >= 0) close(fd);
     }
     return 0;

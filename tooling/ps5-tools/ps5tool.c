@@ -152,10 +152,15 @@ static int launch(const char *id)
     const char *arguments[] = {NULL};
     sceUserServiceInitialize(NULL); /* fails harmlessly when it is already set up */
     int have_user = sceUserServiceGetForegroundUser(&user) >= 0 && ps5tool_valid_user(user);
+    if (!have_user)
+    {
+        printf("ps5tool: %s was not started: nobody is signed in on the console.\n", id);
+        return 1;
+    }
     memset(&context, 0, sizeof context);
     context.structsize = sizeof context;
     context.user_id = user;
-    int result = sceSystemServiceLaunchApp(id, arguments, have_user ? &context : NULL);
+    int result = sceSystemServiceLaunchApp(id, arguments, &context);
     if (result >= 0)
     {
         printf("Started %s (app id 0x%x).\n", id, (unsigned)result);

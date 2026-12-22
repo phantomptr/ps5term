@@ -46,16 +46,18 @@ static int ps5tool_valid_title_id(const char *id)
 }
 
 /* The kind of the title in /user/appmeta/<id>, from which files are there. A PS5 title has
- * param.json; a PS4 title has only param.sfo. The console's own apps (NPXS...) and folders
- * with unusual names are listed as "other", and only when they have a param.json. */
+ * param.json and no param.sfo; a PS4 title has param.sfo. The console's own apps (NPXS...)
+ * are listed as "other" when they have a param.json. A folder whose name is not a title id
+ * is not listed at all: its name is not something to put on a terminal. */
 static enum ps5tool_kind ps5tool_kind(const char *id, int has_param_json, int has_param_sfo)
 {
-    int valid = ps5tool_valid_title_id(id);
-    if (has_param_json)
-        return valid && strncmp(id, "NPXS", 4) != 0 ? PS5TOOL_PS5 : PS5TOOL_OTHER;
-    if (has_param_sfo && valid && strncmp(id, "NPXS", 4) != 0)
-        return PS5TOOL_PS4;
-    return PS5TOOL_NOT_LISTED;
+    if (!ps5tool_valid_title_id(id))
+        return PS5TOOL_NOT_LISTED;
+    if (!strncmp(id, "NPXS", 4))
+        return has_param_json ? PS5TOOL_OTHER : PS5TOOL_NOT_LISTED;
+    if (has_param_sfo || !strncmp(id, "CUSA", 4))
+        return has_param_sfo || has_param_json ? PS5TOOL_PS4 : PS5TOOL_NOT_LISTED;
+    return has_param_json ? PS5TOOL_PS5 : PS5TOOL_NOT_LISTED;
 }
 
 static const char *ps5tool_kind_name(enum ps5tool_kind kind)
@@ -70,10 +72,12 @@ static const char *ps5tool_launch_refusal(const char *id, int has_param_json, in
 {
     if (!ps5tool_valid_title_id(id))
         return "that is not a title id (four capital letters and five digits, like PPSA01234)";
+    if (!strncmp(id, "NPXS", 4))
+        return "it is one of the console's own apps, not a PS5 title";
+    if (has_param_sfo || !strncmp(id, "CUSA", 4)) /* whatever else is there: anything PS4 about it refuses it */
+        return "it is a PS4 title, and starting one has switched a console off";
     if (has_param_json)
         return NULL;
-    if (has_param_sfo)
-        return "it is a PS4 title, and starting one has switched a console off";
     return "no PS5 title with that id is installed";
 }
 
@@ -121,6 +125,11 @@ static void ps5tool_put_utf8(struct ps5tool_text *text, uint32_t c)
     if (c < 0x80)
     {
         ps5tool_put(text, (unsigned char)c);
+        return;
+    }
+    if (c < 0xA0) /* the second set of control codes: a terminal acts on these too */
+    {
+        ps5tool_put(text, ' ');
         return;
     }
     if (c < 0x800)

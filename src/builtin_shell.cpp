@@ -1351,11 +1351,43 @@ bool install_app_program(const char *name, const char *target) noexcept
             ::close(source);
         return false;
     }
-    // The app's package is replaced as a whole, so its copy changing shows in size or time.
-    if (::stat(target, &to) == 0 && to.st_size == from.st_size && to.st_mtime >= from.st_mtime)
+    // Left alone only when it is the same, byte for byte (two builds can be the same size).
+    static char block[65536], other[65536];
+    if (::stat(target, &to) == 0 && to.st_size == from.st_size)
     {
-        ::close(source);
-        return true;
+        const int there = ::open(target, O_RDONLY | O_CLOEXEC);
+        bool same = there >= 0;
+        while (same)
+        {
+            const auto got = ::read(source, block, sizeof block);
+            if (got <= 0)
+            {
+                same = got == 0;
+                break;
+            }
+            ssize_t matched = 0;
+            while (matched < got)
+            {
+                const auto more =
+                    ::read(there, other + matched, static_cast<std::size_t>(got - matched));
+                if (more <= 0)
+                    break;
+                matched += more;
+            }
+            same = matched == got && std::memcmp(block, other, static_cast<std::size_t>(got)) == 0;
+        }
+        if (there >= 0)
+            ::close(there);
+        if (same)
+        {
+            ::close(source);
+            return true;
+        }
+        if (::lseek(source, 0, SEEK_SET) != 0)
+        {
+            ::close(source);
+            return false;
+        }
     }
     char folder[256], partial[280];
     std::snprintf(folder, sizeof folder, "%s", target);
@@ -1366,7 +1398,6 @@ bool install_app_program(const char *name, const char *target) noexcept
     std::snprintf(partial, sizeof partial, "%s.partial", target);
     const int out = ::open(partial, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0755);
     bool ok = out >= 0 && ::fchmod(out, 0755) == 0;
-    static char block[65536];
     while (ok)
     {
         const auto got = ::read(source, block, sizeof block);
@@ -1454,7 +1485,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "          lx --export NAME FILE.tar.gz and lx --import NAME FILE.tar.gz.\n"
             "  from that Linux (each fetched on first use): bash [ARGS]; web [PORT] a\n"
             "          terminal in a browser; share [FOLDER] the folder as a network drive\n"
-            "          (WebDAV); mosh [PORT]; tailscale [ARGS] (tailscale up to sign in)\n"
+            "          (WebDAV); mosh [PORT]; tailscale [ARGS] (tailscale up to sign in,\n"
+            "          tailscale stop to end it). Not over SSH, and not with | or >.\n"
             "  titles: games --all lists every installed title (games: those this app can\n"
             "          see without a loader); launch TITLEID starts a PS5 title\n"
             "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
@@ -1560,51 +1592,65 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         static char run_word[] = "run", runner[] = "/data/ps5term/bin/lxrun.elf",
                     root_flag[] = "-r", alpine_root[] = "/data/ps5term/native/alpine",
                     shell[] = "/bin/sh", command_flag[] = "-c", zero[] = "sh";
-// The address the console is reached at, and a password made for this one start.
-#define PS5TERM_ADDRESS                                                                            \
-    "a=$(ip -4 -o addr 2>/dev/null | awk '$2 == \"eth0\" {print $4}' | cut -d/ -f1); "
-#define PS5TERM_PASSWORD "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
+        // clang-format off: these are shell scripts, kept a statement to a line.
+        // The address the console is reached at, and a password made for this one start
+        // (never an empty one).
+#define PS5TERM_ADDRESS \
+    "a=$(ip -4 -o addr 2>/dev/null | awk '$2 == \"eth0\" {print $4}' | cut -d/ -f1); " \
+    "[ -n \"$a\" ] || a='THIS-CONSOLE (its address is in the PS5 network settings)'; "
+#define PS5TERM_PASSWORD \
+    "p=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \\n'); " \
+    "[ ${#p} -eq 10 ] || { echo 'Could not make a password: not started'; exit 1; }; "
         // FETCH(program, package, words): the package is fetched the first time. apk's own
-        // status is not used: it also counts files whose owner it could not set, which is
-        // every time here.
-#define PS5TERM_FETCH(program, package, words)                                                    \
-    "command -v " program " >/dev/null || { echo 'Fetching " words ", once'; apk add -q " package  \
-    " >/dev/null 2>&1; command -v " program " >/dev/null || { echo 'Could not fetch it: is the "  \
-    "network up?'; exit 1; }; }; "
+        // status is not relied on (it counts files whose owner it could not set); what
+        // matters is whether the program is there afterwards.
+#define PS5TERM_FETCH(program, package, words) \
+    "command -v " program " >/dev/null || { echo 'Fetching " words ", once'; " \
+    "apk add -q " package " >/dev/null 2>&1; " \
+    "command -v " program " >/dev/null || { echo 'Could not fetch it: is the network up?'; exit 1; }; }; "
         static char web_script[] =
             PS5TERM_FETCH("ttyd", "ttyd", "the web terminal (ttyd)") PS5TERM_ADDRESS PS5TERM_PASSWORD
-            "echo \"Web terminal: http://$a:${1:-7681}\"; echo \"User: ps5   Password: $p\"; "
+            "echo \"Web terminal: http://$a:${1:-7681}\"; "
+            "echo \"User: ps5   Password: $p\"; "
             "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
-            "exec ttyd -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l 2>/dev/null";
+            // -O: only pages this server sent may open a session.
+            "ttyd -O -p \"${1:-7681}\" -W -c \"ps5:$p\" -t titleFixed=PS5Term sh -l 2>/dev/null "
+            "|| echo 'web: it stopped, or could not start (is that port in use?)'";
         static char mosh_script[] =
             PS5TERM_FETCH("mosh-server", "mosh", "Mosh") PS5TERM_ADDRESS
-            "set -- $(mosh-server new -p \"${1:-60001}\" -- sh -l 2>/dev/null | grep 'MOSH "
-            "CONNECT'); [ -n \"$4\" ] || { echo 'mosh: the server did not start (is that port "
-            "in use?)'; exit 1; }; "
+            "set -- $(mosh-server new -p \"${1:-60001}\" -- sh -l 2>/dev/null | grep 'MOSH CONNECT'); "
+            "[ -n \"$4\" ] || { echo 'mosh: the server did not start (is that port in use?)'; exit 1; }; "
             "echo 'On your computer (with mosh installed), within a minute:'; "
             "echo \"  MOSH_KEY=$4 mosh-client $a $3\"";
         static char share_script[] =
             PS5TERM_FETCH("dufs", "dufs", "the file server (dufs)")
             "case \"${1:-.}\" in /*) d=\"/ps5$1\";; *) d=\"${1:-.}\";; esac; "
-            "cd \"$d\" 2>/dev/null || { echo \"share: $1: no such folder\"; exit 1; }; "
+            "cd -- \"$d\" 2>/dev/null || { echo \"share: $1: no such folder\"; exit 1; }; "
             PS5TERM_ADDRESS PS5TERM_PASSWORD
-            "d=$(pwd); echo \"Sharing ${d#/ps5} (WebDAV): http://$a:8080\"; "
-            "echo \"User: ps5   Password: $p\"; echo 'Finder: Go, Connect to Server. Windows: "
-            "Map network drive.'; echo 'Not encrypted: for your own network only. Ctrl+C here "
-            "stops it.'; exec dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null 2>&1";
+            "d=$(pwd); echo \"Sharing ${d#/ps5} (a network drive, WebDAV): http://$a:8080\"; "
+            "echo \"User: ps5   Password: $p\"; "
+            "echo 'On a Mac: Finder, Go, Connect to Server.'; "
+            "echo 'Not encrypted: for your own network only. Ctrl+C here stops it.'; "
+            "dufs -A -p 8080 -a \"ps5:$p@/:rw\" . >/dev/null 2>&1 "
+            "|| echo 'share: it stopped, or could not start (is port 8080 in use?)'";
         static char tailscale_script[] =
             PS5TERM_FETCH("tailscaled", "tailscale", "Tailscale (about 30 MB)")
-            "s=/run/tailscale/tailscaled.sock; mkdir -p /run/tailscale /var/lib/tailscale "
-            "/var/log; if tailscale --socket=$s status 2>&1 | grep -q 'failed to connect\\|not "
-            "running\\|appear to be running'; then echo 'Starting Tailscale'; "
+            "s=/run/tailscale/tailscaled.sock; mkdir -p /run/tailscale /var/lib/tailscale /var/log; "
+            // Its process number is kept in a file: there is no list of processes to search.
+            "if [ \"$1\" = stop ]; then kill \"$(cat /run/tailscale/pid 2>/dev/null)\" 2>/dev/null && echo 'Tailscale is stopped' || echo 'Tailscale was not running'; rm -f /run/tailscale/pid; exit 0; fi; "
+            // Running if it answers at all: "Logged out" is an answer.
+            "o=$(tailscale --socket=$s status 2>&1) || case \"$o\" in "
+            "*'Logged out'*|*stopped*|*NeedsLogin*) ;; "
+            "*) echo 'Starting Tailscale'; "
             "tailscaled --tun=userspace-networking --socks5-server=localhost:1055 "
-            "--state=/var/lib/tailscale/tailscaled.state --socket=$s "
-            ">/var/log/tailscaled.log 2>&1 & sleep 6; fi; "
+            "--state=/var/lib/tailscale/tailscaled.state --socket=$s >/var/log/tailscaled.log 2>&1 & "
+            "echo $! > /run/tailscale/pid; sleep 6;; esac; "
             "[ $# -gt 0 ] || set -- status; exec tailscale --socket=$s \"$@\"";
         static char bash_script[] = PS5TERM_FETCH("bash", "bash", "Bash") "exec bash \"$@\"";
 #undef PS5TERM_FETCH
 #undef PS5TERM_ADDRESS
 #undef PS5TERM_PASSWORD
+        // clang-format on
         char *script = cmd == "web"         ? web_script
                        : cmd == "mosh"      ? mosh_script
                        : cmd == "share"     ? share_script
@@ -1616,6 +1662,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             const bool port = cmd == "web" || cmd == "mosh";
             if (port && (argc > 2 || (argc == 2 &&
                                       (std::strspn(argv[1], "0123456789") != std::strlen(argv[1]) ||
+                                       std::strlen(argv[1]) > 5 ||
                                        std::atoi(argv[1]) < 1024 || std::atoi(argv[1]) > 65535))))
             {
                 usage(cmd == "web" ? "web [PORT]  (1024-65535; 7681 unless given)"
@@ -1712,11 +1759,14 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             "[ -s $d/etc/resolv.conf ] || printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' > "
             "$d/etc/resolv.conf; echo 'Fedora is installed. Open it with: lx --in fedora'";
         static char root[64];
-        if (!install_native_runner(runner))
+        // Asked after what was typed has been checked, so a mistake gets its own message.
+        const auto have_runner = [&]
         {
+            if (install_native_runner(runner))
+                return true;
             diagnostic("lx: this build has no Linux runner\n", 1);
-            return;
-        }
+            return false;
+        };
         const auto known = [](const char *name) // The systems lx can fetch.
         {
             return std::strcmp(name, "alpine") == 0 || std::strcmp(name, "ubuntu") == 0 ||
@@ -1731,6 +1781,15 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             std::snprintf(probe, sizeof probe, "/data/ps5term/native/%s/etc", name);
             return ::stat(probe, &st) == 0;
         };
+        const auto folder_there = [](const char *name) // Even an unfinished one.
+        {
+            char probe[96];
+            struct stat st
+            {
+            };
+            std::snprintf(probe, sizeof probe, "/data/ps5term/native/%s", name);
+            return ::stat(probe, &st) == 0;
+        };
         std::array<char *, 40> words{};
         int count = 0, first = 1;
         const char *system = "alpine";
@@ -1743,13 +1802,21 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             // back by the runner itself, so it can go to another console or a PC.
             static char export_script[] =
                 "set -e; case \"$2\" in /*) f=\"/ps5$2\";; *) f=\"$PWD/$2\";; esac; "
-                "cd \"/ps5/data/ps5term/native/$1\"; echo \"Packing $1 into ${f#/ps5}\"; "
-                "tar czf \"$f\" .; ls -l \"$f\" | awk '{print $5 \" bytes\"}'";
+                "r=\"/ps5/data/ps5term/native/$1\"; case \"$f\" in \"$r\"/*) echo 'lx: not into "
+                "the system being packed'; exit 1;; esac; [ ! -e \"$f\" ] || { echo \"lx: "
+                "${f#/ps5} is already there\"; exit 1; }; cd \"$r\"; "
+                "echo \"Packing $1 into ${f#/ps5}\"; "
+                // Not this console's Tailscale identity, nor what a restart makes again.
+                "tar czf \"$f\" --exclude ./var/lib/tailscale --exclude ./run --exclude ./tmp "
+                "--exclude ./var/log/tailscaled.log .; "
+                "ls -l \"$f\" | awk '{print $5 \" bytes\"}'";
             static char file[1100], zero[] = "sh";
             const bool exporting = argv[1][2] == 'e';
             if (argc != 4 || !system_name(argv[2]))
             {
-                usage(exporting ? "lx --export NAME FILE.tar.gz" : "lx --import NAME FILE.tar.gz");
+                usage(exporting ? "lx --export NAME FILE.tar.gz"
+                                : "lx --import NAME FILE.tar.gz  (NAME: up to 16 small letters, "
+                                  "digits and dashes)");
                 return;
             }
             const std::size_t length = std::strlen(argv[3]);
@@ -1758,10 +1825,14 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 diagnostic("lx: the file's name must end in .tar.gz\n", 2);
                 return;
             }
-            if (exporting != installed(argv[2]))
+            if (!have_runner())
+                return;
+            if (exporting ? !installed(argv[2]) : folder_there(argv[2]))
             {
                 diagnostic(exporting ? "lx: that system is not installed\n"
-                                     : "lx: a system of that name is already there\n",
+                                     : "lx: a folder of that name is already under "
+                                       "/data/ps5term/native (remove it first: lx rm -r "
+                                       "/ps5/data/ps5term/native/NAME)\n",
                            1);
                 return;
             }
@@ -1780,10 +1851,16 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             {
                 ::mkdir("/data/ps5term/native", 0777);
                 ::chmod("/data/ps5term/native", 0777);
-                std::snprintf(file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
+                const int needed =
+                    std::snprintf(file, sizeof file, "%s%s%s", argv[3][0] == '/' ? "" : cwd_.data(),
                               argv[3][0] == '/' || cwd_[std::strlen(cwd_.data()) - 1] == '/' ? ""
                                                                                              : "/",
                               argv[3]);
+                if (needed < 0 || static_cast<std::size_t>(needed) >= sizeof file)
+                {
+                    diagnostic("lx: that file's path is too long\n", 2);
+                    return;
+                }
                 std::snprintf(root, sizeof root, "/data/ps5term/native/%s", argv[2]);
                 for (char *word : {install_flag, file, root})
                     words[static_cast<std::size_t>(count++)] = word;
@@ -1800,6 +1877,8 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             }
             if (argc == 3)
                 system = argv[2];
+            if (!have_runner())
+                return;
             if (installed(system))
             {
                 diagnostic("lx: that system is already there. To start over, remove its folder "
@@ -1848,12 +1927,17 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 system = argv[2];
                 first = 3;
             }
+            if (!have_runner())
+                return;
             if (!installed(system))
             {
                 diagnostic(std::strcmp(system, "alpine") == 0
                                ? "lx: no Linux system yet. Run: lx --install  (fetches Alpine "
                                  "Linux, about 4 MB)\n"
-                               : "lx: that system is not installed. Run: lx --install NAME\n",
+                               : known(system)
+                                     ? "lx: that system is not installed. Run: lx --install NAME\n"
+                                     : "lx: no system of that name. lx --import NAME "
+                                       "FILE.tar.gz makes one from a file.\n",
                            1);
                 return;
             }
