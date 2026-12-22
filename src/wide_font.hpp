@@ -8,7 +8,7 @@
 #include <cstdint>
 namespace term::wide_font
 {
-inline constexpr unsigned cell = 20;                       // pixels a side, two terminal cells
+inline constexpr unsigned cell = 20;                        // pixels a side, two terminal cells
 inline constexpr std::size_t glyph_bytes = cell * cell / 2; // two pixels a byte
 // Where the file is: /app0/assets/fonts/wide.bin on the console. Call before first use
 // (or again, to switch files in a test).

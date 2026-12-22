@@ -30,7 +30,8 @@ bool read_at(std::size_t offset, void *out, std::size_t size) noexcept
     std::size_t done = 0;
     while (done < size)
     {
-        const auto got = ::pread(file_, bytes + done, size - done, static_cast<off_t>(offset + done));
+        const auto got =
+            ::pread(file_, bytes + done, size - done, static_cast<off_t>(offset + done));
         if (got > 0)
             done += static_cast<std::size_t>(got);
         else if (got == 0 || errno != EINTR)

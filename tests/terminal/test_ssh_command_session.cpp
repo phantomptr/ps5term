@@ -154,7 +154,7 @@ int main()
     // Exec standard input: kept until end of input, then given to the command that reads it.
     {
         CommandSession cat(SessionMode::exec, "cat", root);
-        assert(cat.write("hello\n\x03 world\n") == 14); // 0x03 is data here, not Ctrl+C
+        assert(cat.write("hello\n\x03 world\n") == 14);        // 0x03 is data here, not Ctrl+C
         assert(drain(cat, 50).out.empty() && !cat.finished()); // waits for end of input
         cat.finish_input();
         result = drain(cat);

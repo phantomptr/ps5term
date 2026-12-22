@@ -30,7 +30,7 @@ Two small test programs, built with the PS5 payload SDK, printed each step. Resu
 | A raw `syscall` instruction in that memory (`getpid`) | Works; returned the process id |
 | `pthread_create` and join | Works |
 | `fork`, child exits, parent `waitpid` | Works; exit status delivered |
-| `SIGILL` handler for an illegal instruction | The handler runs. Changing the saved registers through the SDK header's `mcontext` fields did not take effect (the instruction pointer read as 4), so the real layout differs from the header. Not solved. |
+| `SIGILL` handler for an illegal instruction | The handler runs. The SDK header's `mcontext` fields are 0x40 bytes off on this firmware (see the follow-up for the real places). |
 | `sceKernelJitCreateSharedMemory` and its alias | Both calls succeed and both views map, but the test mapped them at one address, so it proves nothing either way. Not needed given the plain `mmap` result. |
 
 ## What it means
@@ -46,9 +46,31 @@ Two small test programs, built with the PS5 payload SDK, printed each step. Resu
 - A small helper started the same way could give the app what its sandbox refuses (free
   space, temperatures).
 
+## Follow-up, the same day: a Linux program running natively
+
+`tooling/native-linux/lxrun.c` does the second point above for static programs. It loads an
+x86-64 Linux program into a `run` process, replaces its `syscall` instructions with a
+trapping one, and answers each trap with the PS5's own calls. Three more facts came out of
+making it work:
+
+- The saved registers in the signal context are in FreeBSD's order, 0x40 bytes further in
+  than the SDK header says (`rdi` at +0x48, `rip` at +0xe0).
+- The kernel keeps its own record of the thread pointer and reloads it when it re-enters the
+  program after a trap, and the user-mode instructions for it (`rdfsbase`, `wrfsbase`) trap
+  on some CPU cores. So the pointer is set with `sysarch`, and the handler resumes the
+  program itself instead of returning through the kernel.
+- Memory is mapped in 16 KiB pages; Linux programs assume 4 KiB.
+
+Result with Alpine's static BusyBox: `echo`, `uname`, `ls -la`, `sha256sum` (correct digest),
+`dd` of 500 MB and shell loops run. The same shell loop is about 40 times faster than in
+PS5Term's RISC-V Linux on the same console (about 220,000 against 5,600 steps a second).
+Limits are in `tooling/native-linux/README.md`: one process, static programs, few system
+calls.
+
 ## What it does not show
 
-- Nothing here ran a Linux program. These are the building blocks only.
+- The probes above ran no Linux program; the follow-up ran one static program (BusyBox).
+  Dynamic programs, several processes and a terminal are not shown.
 - It needs an ELF loader on port 9021, as `run` does. Without one, only the app's own
   interpreter is available.
 - Other firmware, other loaders and the PS5 Pro were not tried.

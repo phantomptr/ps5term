@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# PS5Term - build lxrun (tooling/native-linux), the experimental runner for static x86-64
+# Linux programs, with the pinned PS5 payload SDK, in the Linux build container.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+sdk="$root/.deps/backend/ps5-payload-sdk"
+[[ -x "$sdk/bin/prospero-clang" ]] || bash "$root/tools/build-run-payload.sh" >/dev/null # fetches the SDK
+out="$root/build/native-linux"
+mkdir -p "$out"
+export PS5_PAYLOAD_SDK="$sdk"
+# No stack protector: the trap handler runs before the runner's own thread pointer is back.
+"$sdk/bin/prospero-clang" -O1 -Wall -fno-stack-protector -o "$out/lxrun.elf" "$root/tooling/native-linux/lxrun.c"
+# The smallest test input: a Linux program with no library.
+"${HOST_CC:-clang-18}" --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,--build-id=none \
+    -o "$out/hello" "$root/tooling/native-linux/hello.S"
+sha256sum "$out/lxrun.elf" "$out/hello"

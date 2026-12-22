@@ -26,8 +26,8 @@ bool notify(std::string_view text) noexcept
     // Too large for a thread's stack on the console; one request at a time is fine here.
     static NotificationRequest request;
     std::memset(&request, 0, sizeof request);
-    const auto size = text.size() < sizeof request.message - 1 ? text.size()
-                                                               : sizeof request.message - 1;
+    const auto size =
+        text.size() < sizeof request.message - 1 ? text.size() : sizeof request.message - 1;
     std::memcpy(request.message, text.data(), size);
     return sceKernelSendNotificationRequest(0, &request, sizeof request, 0) == 0;
 #else

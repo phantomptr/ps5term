@@ -590,8 +590,7 @@ bool Canvas::wide_glyph(unsigned x, unsigned y, std::uint32_t code_point, Color 
                 for (unsigned sx = x0 / width; sx * width < x1 && sx < side; ++sx)
                 {
                     const unsigned ox = std::min(x1, (sx + 1) * width) - std::max(x0, sx * width),
-                                   oy = std::min(y1, (sy + 1) * height) -
-                                        std::max(y0, sy * height);
+                                   oy = std::min(y1, (sy + 1) * height) - std::max(y0, sy * height);
                     sum += source[sy * side + sx] * ox * oy;
                     area += ox * oy;
                 }

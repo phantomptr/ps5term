@@ -88,9 +88,9 @@ bool LinuxPorts::store() const noexcept
     char bytes[512];
     std::size_t size = 0;
     for (std::size_t i = 0; i < count_; ++i)
-        size += static_cast<std::size_t>(
-            std::snprintf(bytes + size, sizeof bytes - size, "%s %u %u\n",
-                          ports_[i].udp ? "udp" : "tcp", ports_[i].host, ports_[i].guest));
+        size += static_cast<std::size_t>(std::snprintf(bytes + size, sizeof bytes - size,
+                                                       "%s %u %u\n", ports_[i].udp ? "udp" : "tcp",
+                                                       ports_[i].host, ports_[i].guest));
     return small_file::replace(directory_, path_, {bytes, size});
 }
 LinuxPorts::Result LinuxPorts::add(LinuxPort port) noexcept

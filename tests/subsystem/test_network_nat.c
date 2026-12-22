@@ -90,7 +90,8 @@ int main(void)
         Ps5LinuxNetwork dev = ps5_linux_nat_device(n);
         const size_t before = ps5_linux_nat_sockets(n);
         int client = socket(AF_INET, SOCK_STREAM, 0);
-        assert(client >= 0 && connect(client, (struct sockaddr *)&free_port, sizeof free_port) == 0);
+        assert(client >= 0 &&
+               connect(client, (struct sockaddr *)&free_port, sizeof free_port) == 0);
         unsigned char frame[1518];
         int size = 0;
         for (unsigned i = 0; i < 200 && size <= 0; i++)

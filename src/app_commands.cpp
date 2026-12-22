@@ -52,10 +52,9 @@ void App::commands_activate(unsigned row) noexcept
     commands_problem_ = added != Added::saved && added != Added::duplicate;
     commands_notice_ = added == Added::saved       ? trc("Saved")
                        : added == Added::duplicate ? trc("Already in the list")
-                       : added == Added::full ? trc("The list is full: remove a command first")
-                       : added == Added::unusable
-                           ? trc("Too long to save: 240 characters at most")
-                           : trc("Cannot save in /data/ps5term");
+                       : added == Added::full      ? trc("The list is full: remove a command first")
+                       : added == Added::unusable  ? trc("Too long to save: 240 characters at most")
+                                                   : trc("Cannot save in /data/ps5term");
     if (added == Added::saved)
         commands_focus_ = static_cast<unsigned>(commands_.count());
 }
@@ -192,13 +191,16 @@ void App::draw_commands(ps5::demo::Canvas &c) noexcept
         const bool waiting = armed && commands_armed_ == row;
         if (lit || waiting)
             c.text(to_unsigned(remove.x + 16), ty,
-                   waiting ? tr("Remove?") : pick(tr("Remove (Del)"), tr("Remove"), tr("Remove (Square)")),
+                   waiting ? tr("Remove?")
+                           : pick(tr("Remove (Del)"), tr("Remove"), tr("Remove (Square)")),
                    2, waiting ? amber : muted);
     }
     const unsigned foot = to_unsigned(panel.y + panel.h - 64);
     if (*commands_notice_)
         c.text(to_unsigned(panel.x + 24), foot, commands_notice_, 2,
-               commands_problem_ ? red : armed ? amber : cyan);
+               commands_problem_ ? red
+               : armed           ? amber
+                                 : cyan);
     else
         c.text(to_unsigned(panel.x + 24), foot,
                tr("Choosing a command types it for you; press Enter to run it."), 2, muted);

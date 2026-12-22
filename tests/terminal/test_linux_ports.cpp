@@ -42,7 +42,8 @@ int main()
     {
         LinuxPorts ports(directory.c_str(), path.c_str());
         ports.load();
-        assert(ports.count() == LinuxPorts::limit - 1 && ports.at(0) == (LinuxPort{8080, 80, true}));
+        assert(ports.count() == LinuxPorts::limit - 1 &&
+               ports.at(0) == (LinuxPort{8080, 80, true}));
         // A hand-edited file: bad lines and repeats are skipped.
         assert(term::small_file::replace(directory.c_str(), path.c_str(),
                                          "tcp 8080 80\nnonsense\ntcp 80 80\n8080\nudp 5353\n"));

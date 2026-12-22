@@ -26,7 +26,8 @@ int main(int argc, char **argv)
     for (const char c : text)
         lines += c == '\n';
     assert(lines == (static_cast<std::size_t>(code.size) + 2 * qr::quiet + 1) / 2);
-    assert(text.find("\033[38;2;0;0;0;48;2;255;255;255m") == 0 && text.rfind("\033[0m\n") == text.size() - 5);
+    assert(text.find("\033[38;2;0;0;0;48;2;255;255;255m") == 0 &&
+           text.rfind("\033[0m\n") == text.size() - 5);
     assert(qr::terminal_art(code, art, 500) == 0);
     std::string longest(qr::max_text, 'a');
     assert(qr::encode(longest, code) && code.size == qr::max_size);

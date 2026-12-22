@@ -8,9 +8,15 @@
 #define NDEBUG
 #define PS5TERM_QR_NDEBUG
 #endif
+// The static analyzer reads only the library's header: with the asserts off it reports a
+// division by a size that the encoder never lets be zero (third-party code, pinned by hash).
 extern "C"
 {
+#if defined(__clang_analyzer__)
+#include "../third_party/qrcodegen/qrcodegen.h"
+#else
 #include "../third_party/qrcodegen/qrcodegen.c"
+#endif
 }
 #ifdef PS5TERM_QR_NDEBUG
 #undef NDEBUG
@@ -20,7 +26,8 @@ namespace term::qr
 static_assert(qrcodegen_BUFFER_LEN_FOR_VERSION(max_version) <= 512);
 bool Code::dark(int x, int y) const noexcept
 {
-    return size && x >= 0 && y >= 0 && x < size && y < size && qrcodegen_getModule(data.data(), x, y);
+    return size && x >= 0 && y >= 0 && x < size && y < size &&
+           qrcodegen_getModule(data.data(), x, y);
 }
 bool encode(std::string_view text, Code &code) noexcept
 {

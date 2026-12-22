@@ -306,7 +306,7 @@ struct AppTest
         app.controller(0x4000, 0x4000); // Cross cycles Auto -> English -> the next language.
         assert(i18n::selected() == i18n::english && i18n::current() == i18n::english);
         app.controller(0, 0);
-        i18n::select(i18n::automatic); // Leave the rest of the tests in English.
+        i18n::select(i18n::automatic);  // Leave the rest of the tests in English.
         app.controller(0x0040, 0x0040); // Theme, next on the row.
         assert(app.settings_focus_ == 14 && app.focused(ui::theme_button));
         const auto accent = style::cyan;
@@ -754,8 +754,7 @@ struct AppTest
         app.key(Key::control, 'r');
         for (const char ch : std::string_view("zzz"))
             app.key(Key::character, ch);
-        assert(app.history_search_ && app.history_match_ == 0 &&
-               app.editor_.text() == "uname -a");
+        assert(app.history_search_ && app.history_match_ == 0 && app.editor_.text() == "uname -a");
         app.key(Key::control, 'g');
         assert(!app.history_search_ && app.editor_.text() == "uname -a");
         // Controller alone: Ctrl then r on the on-screen keyboard, type, Circle cancels.
@@ -783,7 +782,8 @@ struct AppTest
             App app;
             app.session_directory_ = directory.c_str();
             app.load_session(); // nothing saved yet
-            assert(app.editor_.history_count() == 0 && app.connection_.shell_directory() == "/data");
+            assert(app.editor_.history_count() == 0 &&
+                   app.connection_.shell_directory() == "/data");
             for (const char *line : {"ls -la", "uname -a"})
             {
                 app.editor_.set(line);
@@ -811,13 +811,15 @@ struct AppTest
         }
         {
             // The saved folder is gone: the shell starts in /data as always.
-            std::system(("rm -rf '" + root + "/private/directory' && echo /definitely/not/here > '" +
-                         root + "/private/directory'")
+            std::system(("rm -rf '" + root +
+                         "/private/directory' && echo /definitely/not/here > '" + root +
+                         "/private/directory'")
                             .c_str());
             App app;
             app.session_directory_ = directory.c_str();
             app.load_session();
-            assert(app.connection_.shell_directory() == "/data" && app.editor_.history_count() == 2);
+            assert(app.connection_.shell_directory() == "/data" &&
+                   app.editor_.history_count() == 2);
         }
         std::system(("rm -rf '" + root + "'").c_str());
         std::puts("PASS: earlier lines and the shell's folder carry to the next launch");

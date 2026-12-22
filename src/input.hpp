@@ -44,11 +44,11 @@ enum class Key
     settings,
     reveal_password,
     edit_password,
-    control,  // Ctrl+key; the character says which
-    alt,      // Alt+key; the character says which
-    function, // F1, F7..F12 for programs; the character is the number
-    copy,     // Ctrl+Shift+C, Ctrl+Insert
-    paste,    // Ctrl+Shift+V, Shift+Insert
+    control,       // Ctrl+key; the character says which
+    alt,           // Alt+key; the character says which
+    function,      // F1, F7..F12 for programs; the character is the number
+    copy,          // Ctrl+Shift+C, Ctrl+Insert
+    paste,         // Ctrl+Shift+V, Shift+Insert
     saved_commands // Ctrl+Shift+M: the saved commands list
 };
 using KeyHandler = void (*)(Key, char);

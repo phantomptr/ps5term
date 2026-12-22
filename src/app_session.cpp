@@ -79,8 +79,8 @@ void App::tick_session() noexcept
     char path[300], text[1100];
     if (!session_path(session_directory_, "directory", path, sizeof path))
         return;
-    const int length = std::snprintf(text, sizeof text, "%.*s\n", static_cast<int>(directory.size()),
-                                     directory.data());
+    const int length = std::snprintf(text, sizeof text, "%.*s\n",
+                                     static_cast<int>(directory.size()), directory.data());
     // Remember it whether or not the write worked: a folder that cannot be written is not
     // retried every two seconds for the rest of the session.
     std::memcpy(session_saved_directory_.data(), directory.data(), directory.size());

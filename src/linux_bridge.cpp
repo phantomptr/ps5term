@@ -63,8 +63,8 @@ bool LinuxBridge::command_line(std::string_view request, char *out, std::size_t 
         {
             if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f)
                 return false;
-            const std::string_view piece = ch == '\'' ? std::string_view("'\\''")
-                                                      : std::string_view(&ch, 1);
+            const std::string_view piece =
+                ch == '\'' ? std::string_view("'\\''") : std::string_view(&ch, 1);
             if (size + piece.size() + 2 > capacity)
                 return false;
             std::memcpy(out + size, piece.data(), piece.size());
@@ -130,8 +130,8 @@ void LinuxBridge::collect() noexcept
     for (unsigned which = 0; which < 2; ++which)
         for (;;)
         {
-            const auto count = which ? shell_.read_error(bytes, sizeof bytes)
-                                     : shell_.read(bytes, sizeof bytes);
+            const auto count =
+                which ? shell_.read_error(bytes, sizeof bytes) : shell_.read(bytes, sizeof bytes);
             if (!count)
                 break;
             const auto room = max_output - output_size_;

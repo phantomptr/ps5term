@@ -169,8 +169,8 @@ bool complete(std::string_view line, std::size_t cursor, std::string_view direct
     else
     {
         // The folder to list: the word up to its last slash, against the shell's directory.
-        const auto head = slash == std::string_view::npos ? std::string_view{}
-                                                          : typed.substr(0, slash + 1);
+        const auto head =
+            slash == std::string_view::npos ? std::string_view{} : typed.substr(0, slash + 1);
         std::size_t size = 0;
         const auto append = [&](std::string_view part)
         {

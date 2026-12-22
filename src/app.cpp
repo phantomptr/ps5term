@@ -1428,8 +1428,8 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
             const int side = (ssh_qr_.size + 2 * qr::quiet) * module;
             draw_qr(c, ssh_qr_, 1804 - side, 306, module);
             const auto caption = tr("Scan with a phone to connect");
-            c.text(to_unsigned(1804 - static_cast<int>(i18n::cells(caption)) * 7), 306 + to_unsigned(side) + 10,
-                   caption, 1, muted);
+            c.text(to_unsigned(1804 - static_cast<int>(i18n::cells(caption)) * 7),
+                   306 + to_unsigned(side) + 10, caption, 1, muted);
         }
     }
     if (!(ssh_enabled_ && ssh_.listening()))
@@ -3313,8 +3313,7 @@ void App::move_menu_focus(int direction) noexcept
 bool App::program_owns_function_keys() const noexcept
 {
     return !settings_open_ && !menu_open_ && !search_open_ && !output_selection_ &&
-           !commands_open_ &&
-           active_connection().native() && active_connection().connected();
+           !commands_open_ && active_connection().native() && active_connection().connected();
 }
 unsigned App::open_tabs() const noexcept
 {

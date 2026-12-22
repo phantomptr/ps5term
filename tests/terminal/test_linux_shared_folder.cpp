@@ -80,9 +80,9 @@ int main()
     assert(api.open(c, "link", PS5_SHARE_READ, 0) == -1);
 
     // The protected folders are absent by every operation and every spelling.
-    for (const char *secret : {"ps5term/ssh", "ps5term/ssh/password", "ps5term/linux/data.ext2",
-                               "user/data/ps5term/ssh/password", "ps5term/private",
-                               "ps5term/private/history"})
+    for (const char *secret :
+         {"ps5term/ssh", "ps5term/ssh/password", "ps5term/linux/data.ext2",
+          "user/data/ps5term/ssh/password", "ps5term/private", "ps5term/private/history"})
     {
         assert(api.stat(c, secret, &st) == -2);
         assert(api.open(c, secret, PS5_SHARE_READ, 0) == -2);

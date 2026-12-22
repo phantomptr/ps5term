@@ -231,8 +231,8 @@ bool BuiltinShell::extra_command(std::string_view cmd, int argc, char **argv) no
         char text[64];
         std::size_t size = 0;
         for (int i = 2; i < argc; ++i)
-            size += static_cast<std::size_t>(std::snprintf(text + size, sizeof text - size, "%s%.15s",
-                                                           i > 2 ? " " : "", argv[i]));
+            size += static_cast<std::size_t>(std::snprintf(text + size, sizeof text - size,
+                                                           "%s%.15s", i > 2 ? " " : "", argv[i]));
         LinuxPort port;
         if (!LinuxPorts::parse({text, size}, port))
         {
@@ -246,7 +246,7 @@ bool BuiltinShell::extra_command(std::string_view cmd, int argc, char **argv) no
         const char *problem = result == Result::duplicate ? "that PS5 port is already open"
                               : result == Result::full    ? "eight ports are open: remove one first"
                               : result == Result::missing ? "that PS5 port is not open"
-                              : result == Result::failed ? "cannot save in /data/ps5term/linux"
+                              : result == Result::failed  ? "cannot save in /data/ps5term/linux"
                               : result == Result::invalid ? "not a usable port"
                                                           : nullptr;
         if (problem)
@@ -261,7 +261,8 @@ bool BuiltinShell::extra_command(std::string_view cmd, int argc, char **argv) no
                           "Anyone on your network can then reach that Linux server.\n",
                           port.udp ? "udp" : "tcp", port.host, port.guest);
         else
-            std::snprintf(line, sizeof line, "Closed: %s PS5 %u, from the next time Linux starts.\n",
+            std::snprintf(line, sizeof line,
+                          "Closed: %s PS5 %u, from the next time Linux starts.\n",
                           port.udp ? "udp" : "tcp", port.host);
         append(line);
         finish();

@@ -32,8 +32,8 @@ int main()
     root = mkdtemp(pattern);
     fs::create_directories(root + "/homebrew/bin");
     fs::create_directories(root + "/home work");
-    for (const char *name : {"notes.txt", "notes.md", "nothing", ".hidden", "caf\xc3\xa9", "a$b",
-                             "homebrew/bin/tool"})
+    for (const char *name :
+         {"notes.txt", "notes.md", "nothing", ".hidden", "caf\xc3\xa9", "a$b", "homebrew/bin/tool"})
         std::ofstream(root + "/" + name) << "x";
     unsigned matches = 0;
     std::string list;
