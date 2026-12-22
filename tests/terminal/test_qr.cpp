@@ -8,7 +8,7 @@ int main(int argc, char **argv)
 {
     qr::Code code;
     assert(!qr::encode("", code) && code.size == 0);
-    assert(qr::encode("ssh://linux@192.168.86.99:2222", code));
+    assert(qr::encode("ssh://linux@192.168.1.2:2222", code));
     assert(code.size == 25); // version 2 holds 32 bytes at the lowest correction
     const int far = code.size - 7;
     // Finder patterns: dark corners and centre, light ring.
