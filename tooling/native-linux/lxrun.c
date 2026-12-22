@@ -1684,6 +1684,7 @@ static long two_paths(long number, int fd1, const char *one, int fd2, const char
     long r = at_path(fd1, one, host1, 0, &use1);
     if (!r) r = at_path(fd2, two, host2, 0, &use2);
     if (r) return r;
+    if (number == 501 && use1 == AT_FDCWD && use2 == AT_FDCWD) return result(rename(host1, host2));
     return raw(sys6(number, use1, (long)host1, use2, (long)host2, extra, 0));
 }
 #define ONE_PATH(follow) do { long r_ = at_path(dirfd, path, host, (follow), &use); if (r_) return r_; } while (0)
@@ -1749,7 +1750,9 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 21: if (device_kind(path) != FD_PLAIN) return 0;
         ONE_PATH(1); return result(access(host, (int)b & 7));
     case 269: case 439: dirfd = (int)a; path = (const char *)b; if (device_kind(path) != FD_PLAIN) return 0;
-        ONE_PATH(1); return raw(sys6(489, use, (long)host, (long)c & 7, 0, 0, 0));
+        ONE_PATH(1);
+        if (use == AT_FDCWD) return result(access(host, (int)c & 7)); /* the PS5 has no faccessat */
+        return sys6(493, use, (long)host, (long)&st, 0, 0, 0) < 0 ? -2 : 0;
     case 22: case 293: { int ends[2]; /* pipe, pipe2 */
         if (pipe(ends) != 0) return -lx_errno(errno);
         for (int i = 0; i < 2; i++) { fd_mark(ends[i], FD_PLAIN); fd_path_set(ends[i], NULL); ends[i] = settle(ends[i]); if (n == 293 && (b & 0x800)) fcntl(ends[i], F_SETFL, O_NONBLOCK); if (n == 293 && (b & 0x80000)) fcntl(ends[i], F_SETFD, FD_CLOEXEC); }
@@ -1815,10 +1818,14 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (!root_len || use != AT_FDCWD || use2 != AT_FDCWD) return -1;
         return copy_file(host, host2); }
     case 83: ONE_PATH(0); return result(mkdir(host, (mode_t)b | 0700));
-    case 258: dirfd = (int)a; path = (const char *)b; ONE_PATH(0); return raw(sys6(496, use, (long)host, (long)c | 0700, 0, 0, 0));
+    case 258: dirfd = (int)a; path = (const char *)b; ONE_PATH(0);
+        if (use == AT_FDCWD) return result(mkdir(host, (mode_t)c | 0700));
+        return raw(sys6(496, use, (long)host, (long)c | 0700, 0, 0, 0));
     case 84: ONE_PATH(0); return result(rmdir(host));
     case 87: ONE_PATH(0); return result(unlink(host));
-    case 263: dirfd = (int)a; path = (const char *)b; ONE_PATH(0); return raw(sys6(503, use, (long)host, c & 0x200 ? 0x800 : 0, 0, 0, 0));
+    case 263: dirfd = (int)a; path = (const char *)b; ONE_PATH(0);
+        if (use == AT_FDCWD) return result(c & 0x200 ? rmdir(host) : unlink(host));
+        return raw(sys6(503, use, (long)host, c & 0x200 ? 0x800 : 0, 0, 0, 0));
     case 88: case 266: if (n == 266) dirfd = (int)b;
         path = (const char *)(n == 88 ? b : c); ONE_PATH(0);
         if (!root_len || use != AT_FDCWD) return -1; /* no links on the PS5's own folders */
@@ -1841,6 +1848,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         return result(chmod(host, ((mode_t)b & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
     case 268: dirfd = (int)a; path = (const char *)b; ONE_PATH(1);
         if (sys6(493, use, (long)host, (long)&st, 0, 0, 0) < 0) return -2;
+        if (use == AT_FDCWD) return result(chmod(host, ((mode_t)c & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
         return raw(sys6(490, use, (long)host, ((long)c & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600), 0, 0, 0));
     case 91: if (fstat((int)a, &st) != 0) return -lx_errno(errno);
         return result(fchmod((int)a, ((mode_t)b & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
