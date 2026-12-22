@@ -307,7 +307,7 @@ static long at_path(int dirfd, const char *path, char *host, int follow_last, in
 
 /* Every piece of memory handed to the program, so that exec can give it all back, and so
  * that a signal can tell whether it interrupted the program or this runner. */
-struct span { uint64_t start, size; };
+struct span { uint64_t start, size, asked; }; /* asked: the length the program asked for, which may be less than it got */
 static struct span spans[4096]; static int nspans;
 static struct pool *pool_of(uint64_t address);
 static int in_program(uint64_t address)
@@ -319,7 +319,11 @@ static int in_program(uint64_t address)
 static void span_add(uint64_t start, uint64_t size)
 {
     for (int i = 0; i < nspans; i++) if (start >= spans[i].start && start + size <= spans[i].start + spans[i].size) return;
-    if (nspans < (int)(sizeof spans / sizeof *spans)) spans[nspans++] = (struct span){start, size};
+    if (nspans < (int)(sizeof spans / sizeof *spans)) spans[nspans++] = (struct span){start, size, size};
+}
+static void span_asked(uint64_t start, uint64_t asked)
+{
+    for (int i = 0; i < nspans; i++) if (spans[i].start == start) spans[i].asked = asked;
 }
 /* Take [start, start+size) out of the record: a piece given back may be the middle of one. */
 static void span_remove(uint64_t start, uint64_t size)
@@ -331,7 +335,7 @@ static void span_remove(uint64_t start, uint64_t size)
         if (s0 >= start && s1 <= end) { spans[i--] = spans[--nspans]; continue; }
         if (s0 < start && s1 > end) { /* cut out of the middle: two pieces */
             spans[i].size = start - s0;
-            if (nspans < (int)(sizeof spans / sizeof *spans)) spans[nspans++] = (struct span){end, s1 - end};
+            if (nspans < (int)(sizeof spans / sizeof *spans)) spans[nspans++] = (struct span){end, s1 - end, s1 - end};
             continue;
         }
         if (s0 < start) spans[i].size = start - s0;
@@ -500,7 +504,7 @@ static int is_filler(const uint8_t *p, size_t left, unsigned *length)
  * again: its system calls are rewritten from the list. A file is known by its place on disk,
  * size and time, and the piece of it that was placed. */
 struct seen_site { uint32_t at, end; uint8_t kind, before, after, returns; }; /* kind: 0 trap only, 1 moved from before (trap kept), 2 moved from after */
-struct seen_file { uint64_t device, number, size, time, offset, length; uint32_t count, bytes; };
+struct seen_file { uint64_t device, number, size, time, changed, offset, length; uint32_t count, bytes; };
 static struct seen_site *noting; /* while a file is gone through: what is found */
 static unsigned noted, noting_room;
 static uint8_t *noting_base;
@@ -517,7 +521,7 @@ static const struct seen_file *seen_find(const struct seen_file *key)
     for (uint32_t at = 16; at + sizeof *key <= used;) {
         const struct seen_file *file = (const void *)((const uint8_t *)seen + at);
         if (!file->bytes || at + file->bytes > used) break;
-        if (!memcmp(file, key, 48)) return file;
+        if (!memcmp(file, key, 56)) return file;
         at += file->bytes;
     }
     return NULL;
@@ -670,7 +674,8 @@ static unsigned patch_file(uint8_t *memory, size_t size, int fd, uint64_t offset
     int keyed = seen && fstat(fd, &st) == 0;
     if (keyed) {
         memset(&key, 0, sizeof key);
-        key.device = (uint64_t)st.st_dev; key.number = (uint64_t)st.st_ino; key.size = (uint64_t)st.st_size; key.time = (uint64_t)st.st_mtim.tv_sec;
+        key.device = (uint64_t)st.st_dev; key.number = (uint64_t)st.st_ino; key.size = (uint64_t)st.st_size;
+        key.time = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec; key.changed = (uint64_t)st.st_ctim.tv_sec * 1000000000ull + (uint64_t)st.st_ctim.tv_nsec;
         key.offset = offset; key.length = size;
         const struct seen_file *known = seen_find(&key);
         if (known && patch_from(memory, size, (const struct seen_site *)(known + 1), known->count)) return known->count;
@@ -764,7 +769,7 @@ static long lx_mmap(uint64_t addr, uint64_t len, int prot, int lx, int fd, int64
         return (long)addr;
     }
     if (!(lx & 0x10)) { /* anywhere: whole PS5 pages, filled if it is a file */
-        uint8_t *p = mmap(NULL, page_up(len), filled ? PROT_READ | PROT_WRITE : prot, MAP_ANON | MAP_PRIVATE, -1, 0);
+        uint8_t *p = mmap(NULL, page_up(len), filled ? PROT_READ | PROT_WRITE : prot, MAP_ANON | (!filled && (lx & 1) ? MAP_SHARED : MAP_PRIVATE), -1, 0); /* shared with children, if asked */
         if (p == MAP_FAILED) return -lx_errno(errno);
         if (filled) {
             long r = fill(p, len, fd, off);
@@ -773,6 +778,7 @@ static long lx_mmap(uint64_t addr, uint64_t len, int prot, int lx, int fd, int64
             if (prot != (PROT_READ | PROT_WRITE)) mprotect(p, page_up(len), prot | PROT_READ);
         }
         span_add((uint64_t)p, page_up(len));
+        span_asked((uint64_t)p, len);
         return (long)p;
     }
     if (addr & 0xfff) return -22;
@@ -842,6 +848,10 @@ static long lx_munmap(uint64_t addr, uint64_t len)
 {
     uint64_t first = page_up(addr), last = page_down(addr + len); /* only the whole PS5 pages inside */
     struct pool *pool = pool_of(addr);
+    /* ...and the last part page too when it is the end of what was handed out (a 4 KiB request got 16 KiB) */
+    for (int i = 0; i < nspans; i++)
+        if (addr >= spans[i].start && addr < spans[i].start + spans[i].size && addr + len >= spans[i].start + spans[i].asked && page_up(addr + len) == spans[i].start + spans[i].size)
+            last = page_up(addr + len);
     if (pool) {
         if (last > first) { region_remove((uint8_t *)first, last - first); pool_give(pool, (size_t)(first - (uint64_t)pool->base) / HOST_PAGE, (size_t)(last - first) / HOST_PAGE); }
         return 0;
@@ -890,22 +900,21 @@ struct lx_utsname { char f[6][65]; };
  * name. A Linux program asks with a much smaller buffer, so a block is kept for each open
  * folder and served across calls, each record rewritten as Linux's (u64 number, i64 offset,
  * u16 length, u8 type, name). */
-struct folder { int fd, used, at; char *block; };
-static struct folder folders[16];
+struct folder { int used, at; char *block; };
+static struct folder folders[1024];
 static void folder_forget(int fd)
 {
-    for (unsigned i = 0; i < sizeof folders / sizeof *folders; i++)
-        if (folders[i].block && folders[i].fd == fd) { free(folders[i].block); folders[i].block = NULL; }
+    if (fd < 0 || fd >= 1024 || !folders[fd].block) return;
+    free(folders[fd].block);
+    folders[fd].block = NULL;
 }
 static long lx_getdents64(int fd, uint8_t *out, size_t capacity)
 {
-    struct folder *f = NULL;
-    for (unsigned i = 0; i < sizeof folders / sizeof *folders; i++) if (folders[i].block && folders[i].fd == fd) f = &folders[i];
-    if (!f) {
-        for (unsigned i = 0; i < sizeof folders / sizeof *folders && !f; i++) if (!folders[i].block) f = &folders[i];
-        if (!f) { f = &folders[0]; free(f->block); f->block = NULL; }
+    if (fd < 0 || fd >= 1024) return -9;
+    struct folder *f = &folders[fd];
+    if (!f->block) {
         if (!(f->block = malloc(65536))) return -12;
-        f->fd = fd; f->used = f->at = 0;
+        f->used = f->at = 0;
     }
     size_t used = 0;
     for (;;) {
@@ -947,7 +956,8 @@ static struct terminal *terminal;
 /* What a descriptor is, when it is not simply the PS5's: the terminal, or one of the devices
  * a program expects and the PS5 does not let it open (/dev/null, zero, urandom). Those are
  * backed by the read end of a closed pipe and answered here. */
-enum { FD_PLAIN, FD_TERMINAL, FD_NULL, FD_ZERO, FD_RANDOM };
+enum { FD_PLAIN, FD_TERMINAL, FD_NULL, FD_ZERO, FD_RANDOM, FD_EVENT };
+static int16_t event_peer[1024]; /* for an event descriptor: the hidden end its counts are written to */
 static uint8_t fd_kinds[1024];
 static int terminal_fd = -1;
 static int fd_kind(int fd) { return fd >= 0 && fd < 1024 ? fd_kinds[fd] : FD_PLAIN; }
@@ -1329,8 +1339,18 @@ static void on_signal(int bsd, uint8_t *info, uint64_t *context)
 /* A fault in the program: say where and end, as a shell would report a crash. */
 static void on_fault(int sig, void *info, uint64_t *context)
 {
+    uint64_t live = get_fs();
     set_fs(host_fs);
     uint64_t rip = context[R_RIP], address = *(uint64_t *)((uint8_t *)info + 24);
+    int lx = sig < 32 ? to_linux[sig] : 0;
+    if (lx && in_program(rip) && actions[lx].handler > 1 && by_kernel && fp_offset >= 0) { /* the program has a handler for this */
+        guest_fs = live;
+        memcpy(fpu_state, (uint8_t *)context + fp_offset, 512);
+        deliver(lx, context, fpu_state, blocked);
+        ((uint64_t *)context[R_RSI])[2] = address; /* si_addr */
+        leave(context);
+        return;
+    }
     say("[lxrun: %s: signal %d at %s %llx, touching %llx]\n", exe_path, sig, in_program(rip) ? "program address" : "runner address",
         (unsigned long long)rip, (unsigned long long)address);
     if (in_program(rip) && in_program(rip - 24) && in_program(rip + 24)) {
@@ -1503,7 +1523,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
     if (trace > 1) say("[lxrun: starting %s; system calls: %lu by jump, %lu by trap; million cycles: %llu to clear the old program, %llu to load and go through the new one, %llu after]\n", plan.path,
                        sites_jumped, sites_trapped, (unsigned long long)(t1 - t0) / 1000000, (unsigned long long)(t2 - t1) / 1000000, (unsigned long long)(t3 - t2) / 1000000);
     guest_fs = host_fs;
-    __asm__ volatile("mov %0, %%rsp\n xor %%edx, %%edx\n xor %%ebp, %%ebp\n jmp *%1" : : "r"(plan.sp), "r"(entry) : "rdx", "memory");
+    __asm__ volatile("mov %%rcx, %%rsp\n xor %%edx, %%edx\n xor %%ebp, %%ebp\n jmp *%%rax" : : "c"(plan.sp), "a"(entry) : "rdx", "memory");
     __builtin_unreachable();
 }
 
@@ -1622,6 +1642,17 @@ static socklen_t address_in(const uint8_t *lx, socklen_t size, uint8_t *out)
     if (size > 128) size = 128;
     memcpy(out, lx, size);
     uint16_t family; memcpy(&family, lx, 2);
+    if (family == 1 && root_len && size > 3 && lx[2]) { /* a local socket named by a path: the path is the program's */
+        char path[110], host[PATHN];
+        size_t length = size - 2 < sizeof path - 1 ? size - 2 : sizeof path - 1;
+        memcpy(path, lx + 2, length); path[length] = 0;
+        if (resolve(path, host, 0, NULL) == 0 && strlen(host) < 104) {
+            size_t host_length = strlen(host);
+            memcpy(out + 2, host, host_length + 1);
+            out[0] = (uint8_t)(2 + host_length + 1); out[1] = 1;
+            return (socklen_t)(2 + host_length + 1);
+        }
+    }
     out[0] = (uint8_t)size; out[1] = (uint8_t)family_in(family);
     return size;
 }
@@ -1744,7 +1775,8 @@ static long lx_fcntl(int fd, int command, uint64_t argument)
     case 0: case 1030: { int made = fcntl(fd, F_DUPFD, (int)argument); /* the PS5 has no one-step close-on-exec form */
         for (int v = (int)argument; made >= 0 && v < 8 && v < made; v++) /* a lower number the program closed, at or above the one asked for */
             if (fd_gone[v] && dup2(made, v) >= 0) { sys3(6, made, 0, 0); made = v; fd_gone[v] = 0; break; }
-        if (made >= 0) { fd_mark(made, fd_kind(fd)); folder_forget(made); fd_path_set(made, fd >= 0 && fd < 1024 ? fd_paths[fd] : NULL); if (command == 1030) fcntl(made, F_SETFD, FD_CLOEXEC); }
+        if (made >= 0) { fd_mark(made, fd_kind(fd)); folder_forget(made); fd_path_set(made, fd >= 0 && fd < 1024 ? fd_paths[fd] : NULL); if (command == 1030) fcntl(made, F_SETFD, FD_CLOEXEC);
+            if (made < 1024 && fd >= 0 && fd < 1024) event_peer[made] = event_peer[fd]; }
         return result(made); }
     case 1: return result(fcntl(fd, F_GETFD));
     case 2: return result(fcntl(fd, F_SETFD, (int)argument & 1));
@@ -1844,6 +1876,63 @@ static long two_paths(long number, int fd1, const char *one, int fd2, const char
 }
 #define ONE_PATH(follow) do { long r_ = at_path(dirfd, path, host, (follow), &use); if (r_) return r_; } while (0)
 
+/* May the program use this file? It believes it is root, so: yes if it is there, except
+ * running something that nobody may run. (The PS5's own answer would be for the user the
+ * process really is.) */
+static long root_access(int dirfd, const char *host, int mode)
+{
+    struct stat st;
+    long r = sys6(493, dirfd, (long)host, (long)&st, 0, 0, 0);
+    if (r < 0) return raw(r);
+    if ((mode & 1) && S_ISREG(st.st_mode) && !(st.st_mode & 0111)) return -13;
+    return 0;
+}
+/* An event descriptor (eventfd): a count that writers add to and a reader takes, and that can
+ * be waited on. The PS5 has none; here it is the reading end of a pipe, each write to it
+ * goes into the pipe as one eight-byte number, and a read takes all that are there. */
+static long lx_event_make(int flags)
+{
+    int ends[2];
+    if (pipe(ends) != 0) return -lx_errno(errno);
+    int hidden = fcntl(ends[1], F_DUPFD, 700);
+    close(ends[1]);
+    if (hidden < 0) { close(ends[0]); return -24; }
+    int fd = settle(ends[0]);
+    if (fd >= 1024) { close(fd); close(hidden); return -24; }
+    fd_mark(fd, FD_EVENT); folder_forget(fd); fd_path_set(fd, NULL);
+    event_peer[fd] = (int16_t)hidden;
+    if (hidden > fd_high) fd_high = hidden; /* so that exec sees it */
+    if (flags & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
+    if (flags & 0x80000) { fcntl(fd, F_SETFD, FD_CLOEXEC); fcntl(hidden, F_SETFD, FD_CLOEXEC); }
+    return fd;
+}
+static long lx_event_write(int fd, const uint8_t *bytes, size_t size)
+{
+    if (size < 8) return -22;
+    return write(event_peer[fd], bytes, 8) == 8 ? 8 : -lx_errno(errno);
+}
+static long lx_event_read(int fd, uint8_t *bytes, size_t size)
+{
+    uint64_t total = 0, one;
+    if (size < 8) return -22;
+    ssize_t got = read(fd, &one, 8); /* waits, unless the descriptor was made not to */
+    if (got != 8) return got < 0 ? -lx_errno(errno) : -11;
+    total = one;
+    for (int waiting_bytes = 0; ioctl(fd, FIONREAD, &waiting_bytes) == 0 && waiting_bytes >= 8;) { if (read(fd, &one, 8) != 8) break; total += one; }
+    memcpy(bytes, &total, 8);
+    return 8;
+}
+static long lx_read(int fd, uint8_t *bytes, size_t size)
+{
+    switch (fd_kind(fd)) {
+    case FD_EVENT: return lx_event_read(fd, bytes, size);
+    case FD_NULL: return 0;
+    case FD_ZERO: memset(bytes, 0, size); return (long)size;
+    case FD_RANDOM: for (size_t i = 0; i < size; i++) bytes[i] = (uint8_t)arc4random(); return (long)size;
+    case FD_TERMINAL: if (terminal) return terminal_read(fd, bytes, size); /* fall through */
+    default: return result(read(fd, bytes, size));
+    }
+}
 static uint32_t ids[6], groups[32]; /* real, effective and saved user; the same for the group; other groups */
 static int ngroups;
 static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -1853,19 +1942,16 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     int use, dirfd = -100;
     const char *path = (const char *)a;
     switch (n) {
-    case 0: switch (fd_kind((int)a)) {
-        case FD_NULL: return 0;
-        case FD_ZERO: memset((void *)b, 0, c); return (long)c;
-        case FD_RANDOM: for (uint64_t i = 0; i < c; i++) ((uint8_t *)b)[i] = (uint8_t)arc4random(); return (long)c;
-        case FD_TERMINAL: if (terminal) return terminal_read((int)a, (uint8_t *)b, c); /* fall through */
-        default: return result(read((int)a, (void *)b, c)); }
-    case 1: if (fd_kind((int)a) >= FD_NULL) return (long)c;
+    case 0: return lx_read((int)a, (uint8_t *)b, c);
+    case 1: if (fd_kind((int)a) == FD_EVENT) return lx_event_write((int)a, (const uint8_t *)b, c);
+        if (fd_kind((int)a) >= FD_NULL) return (long)c;
         if (fd_terminal((int)a)) return terminal_write((int)a, (const uint8_t *)b, c);
         return result(write((int)a, (void *)b, c));
     case 2: return lx_open(-100, (const char *)a, (int)b, (int)c);
     case 257: return lx_open((int)a, (const char *)b, (int)c, (int)d);
     case 85: return lx_open(-100, (const char *)a, 0x241, (int)b); /* creat */
     case 3: if ((int)a == terminal_fd || (int)a == dead_fd || (a < 8 && fd_gone[a])) return -9;
+        if (fd_kind((int)a) == FD_EVENT && a < 1024 && event_peer[a] > 0) { sys3(6, event_peer[a], 0, 0); event_peer[a] = 0; }
         fd_mark((int)a, FD_PLAIN); folder_forget((int)a); fd_path_set((int)a, NULL);
         return lx_close((int)a);
     case 4: return lx_stat_at(-100, (const char *)a, (void *)b, 0);
@@ -1873,9 +1959,17 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 5: if (fd_kind((int)a) != FD_PLAIN) { device_stat((void *)b, fd_kind((int)a)); return 0; }
         if (fstat((int)a, &st)) return -lx_errno(errno); put_stat((void *)b, &st); return 0;
     case 262: return lx_stat_at((int)a, (const char *)b, (void *)c, (int)d);
-    case 7: return result(poll((struct pollfd *)a, (nfds_t)b, (int)c));
-    case 271: { const int64_t *t = (const int64_t *)c; /* ppoll */
-        return result(poll((struct pollfd *)a, (nfds_t)b, t ? (int)(t[0] * 1000 + t[1] / 1000000) : -1)); }
+    case 7: case 271: { /* poll, ppoll: two event bits mean something else on the PS5 */
+        struct pollfd *fds = (struct pollfd *)a;
+        const int64_t *t = (const int64_t *)c;
+        int wait = n == 7 ? (int)c : t ? (int)(t[0] * 1000 + t[1] / 1000000) : -1;
+        static short asked[1024];
+        if (b > 1024) return -22;
+        for (uint64_t i = 0; i < b; i++) { asked[i] = fds[i].events; fds[i].events = (short)((asked[i] & 0x00ff) | (asked[i] & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
+        int ready = poll(fds, (nfds_t)b, wait), failed = errno;
+        for (uint64_t i = 0; i < b; i++) { fds[i].events = asked[i]; if ((asked[i] & 0x100) && (fds[i].revents & POLLOUT)) fds[i].revents |= 0x100; }
+        errno = failed;
+        return result(ready); }
     case 23: return result(select((int)a, (fd_set *)b, (fd_set *)c, (fd_set *)d, (struct timeval *)e));
     case 270: { const int64_t *t = (const int64_t *)e; struct timeval tv; /* pselect6 */
         if (t) { tv.tv_sec = t[0]; tv.tv_usec = t[1] / 1000; }
@@ -1897,6 +1991,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (moved == MAP_FAILED) return -12;
         memcpy(moved, (void *)a, b);
         span_add((uint64_t)moved, new_room);
+        span_asked((uint64_t)moved, c);
         lx_munmap(a, old_room);
         return (long)moved; }
     case 28: case 26: case 27: return 0; /* madvise, msync, mincore */
@@ -1909,27 +2004,33 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 127: *(uint64_t *)a = waiting & blocked; return 0;
     case 131: return 0; /* sigaltstack: handlers run on the program's stack */
     case 16: return lx_ioctl((int)a, b, c);
-    case 17: return result(pread((int)a, (void *)b, c, (off_t)d));
+    case 17: if (fd_kind((int)a) != FD_PLAIN) return lx_read((int)a, (uint8_t *)b, c);
+        return result(pread((int)a, (void *)b, c, (off_t)d));
     case 18: return result(pwrite((int)a, (const void *)b, c, (off_t)d));
-    case 19: return result(readv((int)a, (const struct iovec *)b, (int)c));
-    case 20: if (fd_kind((int)a) >= FD_NULL) { long total = 0; for (int i = 0; i < (int)c; i++) total += (long)((const struct iovec *)b)[i].iov_len; return total; }
+    case 19: case 295: if (fd_kind((int)a) != FD_PLAIN) { long total = 0; /* the devices and the terminal: piece by piece */
+            for (int i = 0; i < (int)c; i++) { const struct iovec *v = &((const struct iovec *)b)[i]; if (!v->iov_len) continue;
+                long got = lx_read((int)a, v->iov_base, v->iov_len); if (got < 0) return total ? total : got; total += got; if ((size_t)got < v->iov_len) break; }
+            return total; }
+        if (n == 295) return result(preadv((int)a, (const struct iovec *)b, (int)c, (off_t)d));
+        return result(readv((int)a, (const struct iovec *)b, (int)c));
+    case 20: if (fd_kind((int)a) >= FD_NULL && fd_kind((int)a) != FD_EVENT) { long total = 0; for (int i = 0; i < (int)c; i++) total += (long)((const struct iovec *)b)[i].iov_len; return total; }
         if (fd_terminal((int)a)) { long total = 0;
             for (int i = 0; i < (int)c; i++) { const struct iovec *v = &((const struct iovec *)b)[i]; long put = terminal_write((int)a, v->iov_base, v->iov_len); if (put < 0) return total ? total : put; total += put; }
             return total; }
         return result(writev((int)a, (const struct iovec *)b, (int)c));
-    case 295: return result(preadv((int)a, (const struct iovec *)b, (int)c, (off_t)d));
     case 296: return result(pwritev((int)a, (const struct iovec *)b, (int)c, (off_t)d));
     case 21: if (device_kind(path) != FD_PLAIN) return 0;
-        ONE_PATH(1); return result(access(host, (int)b & 7));
+        ONE_PATH(1); return root_access(AT_FDCWD, host, (int)b);
     case 269: case 439: dirfd = (int)a; path = (const char *)b; if (device_kind(path) != FD_PLAIN) return 0;
         ONE_PATH(1);
-        if (use == AT_FDCWD) return result(access(host, (int)c & 7)); /* the PS5 has no faccessat */
-        return sys6(493, use, (long)host, (long)&st, 0, 0, 0) < 0 ? -2 : 0;
+        return root_access(use, host, (int)c); /* the PS5 has no faccessat */
     case 22: case 293: { int ends[2]; /* pipe, pipe2 */
         if (pipe(ends) != 0) return -lx_errno(errno);
         for (int i = 0; i < 2; i++) { fd_mark(ends[i], FD_PLAIN); fd_path_set(ends[i], NULL); ends[i] = settle(ends[i]); if (n == 293 && (b & 0x800)) fcntl(ends[i], F_SETFL, O_NONBLOCK); if (n == 293 && (b & 0x80000)) fcntl(ends[i], F_SETFD, FD_CLOEXEC); }
         memcpy((void *)a, ends, sizeof ends); return 0; }
     case 24: return 0; /* sched_yield */
+    case 284: return lx_event_make(0);       /* eventfd */
+    case 290: return lx_event_make((int)b);  /* eventfd2 */
     case 32: { int made = dup((int)a); if (made >= 0) { fd_mark(made, fd_kind((int)a)); fd_path_set(made, a < 1024 ? fd_paths[a] : NULL); made = settle(made); } return result(made); }
     case 33: case 292: { /* dup2, dup3 */
         if ((int)a == (int)b) return n == 33 ? (long)b : -22;
@@ -1938,7 +2039,15 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (made >= 0 && b < 8) fd_gone[b] = 0;
         if (made >= 0) { fd_mark(made, fd_kind((int)a)); folder_forget(made); fd_path_set(made, a < 1024 ? fd_paths[a] : NULL); if (n == 292 && (c & 0x80000)) fcntl(made, F_SETFD, FD_CLOEXEC); }
         return result(made); }
-    case 35: case 230: { const int64_t *want = (const int64_t *)(n == 35 ? a : c); struct timespec ts = {want[0], want[1]}; return result(nanosleep(&ts, NULL)); }
+    case 35: case 230: { const int64_t *want = (const int64_t *)(n == 35 ? a : c); struct timespec ts = {want[0], want[1]};
+        if (n == 230 && (b & 1)) { /* TIMER_ABSTIME: until that time on that clock, not for that long */
+            struct timespec now;
+            if (clock_gettime(a == 0 || a == 5 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now)) return -lx_errno(errno);
+            ts.tv_sec -= now.tv_sec; ts.tv_nsec -= now.tv_nsec;
+            if (ts.tv_nsec < 0) { ts.tv_nsec += 1000000000; ts.tv_sec--; }
+            if (ts.tv_sec < 0) return 0;
+        }
+        return result(nanosleep(&ts, NULL)); }
     case 37: { struct itimerval timer = {{0, 0}, {(time_t)a, 0}}, before; setitimer(ITIMER_REAL, &timer, &before); return before.it_value.tv_sec; }
     case 38: return result(setitimer((int)a, (void *)b, (void *)c));
     case 36: return result(getitimer((int)a, (void *)b));
@@ -1965,7 +2074,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 74: case 75: return result(fsync((int)a));
     case 76: ONE_PATH(1); return result(truncate(host, (off_t)b));
     case 77: return result(ftruncate((int)a, (off_t)b));
-    case 285: return 0; /* fallocate */
+    case 285: if (b == 0 && fstat((int)a, &st) == 0 && (uint64_t)st.st_size < c + d) return result(ftruncate((int)a, (off_t)(c + d))); /* fallocate: at least that long */
+        return b == 0 ? 0 : -95;
+    case 200: return do_syscall(62, (uint64_t)getpid(), b, 0, 0, 0, 0);  /* tkill: there is one thread */
+    case 234: return do_syscall(62, (uint64_t)getpid(), c, 0, 0, 0, 0);  /* tgkill */
     case 79: { /* getcwd */
         if (!root_len) return getcwd((char *)a, b) ? (long)strlen((char *)a) + 1 : -lx_errno(errno);
         if (strlen(gcwd) + 1 > b) return -34;
@@ -2003,16 +2115,16 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (!root_len || use != AT_FDCWD) return -1; /* no links on the PS5's own folders */
         return link_make((const char *)a, host);
     case 89: ONE_PATH(0);
-        if (!strcmp(path, "/proc/self/exe")) { size_t size = strlen(exe_path); if (size > b) size = b; memcpy((void *)b, exe_path, size); return (long)size; }
+        if (!strcmp(path, "/proc/self/exe")) { size_t size = strlen(exe_path); if (size > c) size = c; memcpy((void *)b, exe_path, size); return (long)size; }
         { char target[PATHN]; ssize_t got = root_len ? link_read(host, target, sizeof target) : readlink(host, target, sizeof target - 1);
-          if (got < 0) return root_len ? -22 : -lx_errno(errno);
+          if (got < 0) { struct stat there; return !root_len ? -lx_errno(errno) : lstat(host, &there) != 0 ? -lx_errno(errno) : -22; }
           if ((uint64_t)got > c) got = (ssize_t)c;
           memcpy((void *)b, target, (size_t)got); return got; }
     case 267: dirfd = (int)a; path = (const char *)b; ONE_PATH(0);
         if (!strcmp(path, "/proc/self/exe")) { size_t size = strlen(exe_path); if (size > d) size = d; memcpy((void *)c, exe_path, size); return (long)size; }
         if (use != AT_FDCWD) return raw(sys6(500, use, (long)host, (long)c, (long)d, 0, 0));
         { char target[PATHN]; ssize_t got = root_len ? link_read(host, target, sizeof target) : readlink(host, target, sizeof target - 1);
-          if (got < 0) return root_len ? -22 : -lx_errno(errno);
+          if (got < 0) { struct stat there; return !root_len ? -lx_errno(errno) : lstat(host, &there) != 0 ? -lx_errno(errno) : -22; }
           if ((uint64_t)got > d) got = (ssize_t)d;
           memcpy((void *)c, target, (size_t)got); return got; }
     /* modes keep the owner's read and write: the program believes it is root, who needs neither */
@@ -2139,7 +2251,7 @@ static void step(uint64_t *context, uint64_t again)
     }
     if (trace > 1) say(" = %ld]\n", answer);
     context[R_RAX] = (uint64_t)answer;
-    if ((lx = next_waiting(number == 61 || number == 7 || number == 23 || number == 35 || number == 230)) != 0) { /* at once after a wait */
+    if ((lx = next_waiting(number == 61 || number == 7 || number == 23 || number == 35 || number == 230 || number == 62 || number == 200 || number == 234)) != 0) { /* at once after a wait, and after sending a signal (it may be to itself) */
         if (answer == -4 && (actions[lx].flags & 0x10000000)) { context[R_RAX] = (uint64_t)number; context[R_RIP] = again; } /* SA_RESTART */
         deliver(lx, context, fpu_state, blocked);
     }
@@ -2189,7 +2301,7 @@ __attribute__((used)) void thunk_c(void)
             else fast = 0;
             break;
         case 1: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(4, (long)a, (long)b, (long)c, 0, 0, 0);
-            else if (a < 1024 && fd_kinds[a] >= FD_NULL) r = (long)c;
+            else if (a < 1024 && fd_kinds[a] >= FD_NULL && fd_kinds[a] <= FD_RANDOM) r = (long)c;
             else fast = 0;
             break;
         case 17: if (a < 1024 && fd_kinds[a] == FD_PLAIN) r = sys6(475, (long)a, (long)b, (long)c, (long)d, 0, 0); else fast = 0; break;
@@ -2198,7 +2310,7 @@ __attribute__((used)) void thunk_c(void)
         case 228: r = sys6(232, a == 0 || a == 5 ? 0 : 4, (long)b, 0, 0, 0, 0); break; /* clock_gettime: real time, or time since start */
         default: fast = 0;
         }
-        if (fast) {
+        if (fast && r != -EINTR) { /* an interrupted one is made again the full way, where the signal is seen to */
             context[R_RAX] = (uint64_t)(r < 0 ? -lx_errno((int)-r) : r);
             context[R_RIP] = site_tail[thunk_id];
             return;
@@ -2370,7 +2482,7 @@ static uint8_t *fetch(const char *host, const char *path, size_t *size, size_t *
     long expected = -1;
     if (body_at && !strncmp(head, "HTTP/1.", 7) && !strncmp(head + 9, "200", 3)) {
         for (char *line = head; line && line < head + body_at; line = strstr(line, "\r\n") ? strstr(line, "\r\n") + 2 : NULL)
-            if ((line[0] | 32) == 'c' && (line[8] | 32) == 'l' && line[7] == '-' && line[14] == ':' && (line[13] | 32) == 'h') expected = atoi(line + 15); /* Content-Length */
+            if (line + 16 < head + body_at && (line[0] | 32) == 'c' && (line[8] | 32) == 'l' && line[7] == '-' && line[14] == ':' && (line[13] | 32) == 'h') expected = atoi(line + 15); /* Content-Length */
     }
     if (expected <= 0 || expected > (1l << 30)) { head[have < 60 ? have : 60] = 0; printf("%s did not send the file (it said: %.40s)\n", host, head); close(fd); return NULL; }
     *room = ((size_t)expected + HOST_PAGE) & ~(HOST_PAGE - 1);
@@ -2398,6 +2510,7 @@ static int unpack_entry(const struct tar_entry *entry, void *unused)
     (void)unused;
     if (snprintf(guest, sizeof guest, "/%s", entry->path) >= (int)sizeof guest || resolve(guest, host, 0, NULL) != 0) { unpack_failures++; return 0; }
     if (!strcmp(host, root)) return 0; /* "./" itself */
+    if (strncmp(host, root, root_len) != 0 || host[root_len] != '/') { unpack_failures++; return 0; } /* through a link of the archive's own, out of the root: not written */
     if (entry->type == '5') { if (mkdir(host, (mode_t)entry->mode | 0700) != 0 && errno != EEXIST) unpack_failures++; else unpacked_folders++; }
     else if (entry->type == '2') { unlink(host); if (link_make(entry->link, host) != 0) unpack_failures++; else unpacked_links++; }
     else if (entry->type == '1') {

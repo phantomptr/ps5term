@@ -238,8 +238,9 @@ static inline int tar_walk(const uint8_t *tar, size_t size, int (*each)(const st
         uint64_t length = tar_number(head + 124, 12);
         char type = (char)head[156];
         const uint8_t *data = head + 512;
+        if (length > size - at - 512) return -1; /* also keeps the sums below from wrapping */
         size_t padded = (size_t)((length + 511) & ~511ull);
-        if (at + 512 + padded > size) return -1;
+        if (padded > size - at - 512) return -1;
         at += 512 + padded;
         if (type == 'L' || type == 'K') { /* GNU: the next entry's long name or long link target */
             char *to = type == 'L' ? long_path : long_link;
@@ -251,7 +252,7 @@ static inline int tar_walk(const uint8_t *tar, size_t size, int (*each)(const st
             for (size_t p = 0; p < length;) {
                 size_t record = 0, digits = p;
                 while (digits < length && data[digits] >= '0' && data[digits] <= '9') record = record * 10 + (size_t)(data[digits++] - '0');
-                if (!record || p + record > length) break;
+                if (!record || record > length - p || digits + 1 >= p + record) break;
                 const char *key = (const char *)data + digits + 1, *end = (const char *)data + p + record - 1;
                 if (end - key > 5 && !memcmp(key, "path=", 5) && end - key - 5 < 4199) { memcpy(long_path, key + 5, (size_t)(end - key - 5)); long_path[end - key - 5] = 0; }
                 if (end - key > 9 && !memcmp(key, "linkpath=", 9) && end - key - 9 < 4199) { memcpy(long_link, key + 9, (size_t)(end - key - 9)); long_link[end - key - 9] = 0; }

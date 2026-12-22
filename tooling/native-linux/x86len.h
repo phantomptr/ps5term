@@ -69,6 +69,7 @@ static inline struct x86_insn x86_decode(const uint8_t *p, size_t left)
         if (at > 14) { out.flags = X86_BAD; return out; }
     }
     if ((op & 0xf0) == 0x40) { rex_w = op >> 3 & 1; at++; X86_NEED(1); op = p[at]; }
+    if (rex_w) operand16 = 0; /* with both, the 64-bit form wins: its immediates are four bytes */
     at++;
     if (op == 0xc5 || op == 0xc4 || op == 0x62) { /* VEX2, VEX3, EVEX: prefix bytes, opcode, ModRM */
         unsigned map = 1;
