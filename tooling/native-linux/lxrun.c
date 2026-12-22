@@ -54,7 +54,6 @@ enum { R_RDI = 0x48 / 8, R_RSI = 0x50 / 8, R_RDX = 0x58 / 8, R_RCX = 0x60 / 8, R
 #define STACK_SIZE (8ul << 20)
 #define HEAP_SIZE (16ul << 20)
 
-static uint64_t host_fs, guest_fs;
 static int trace, is_top = 1, my_pid, group_leader;
 static uint8_t *heap; static size_t heap_used;
 static uint8_t *stack_now;                             /* the stack the program was started on */
@@ -129,6 +128,35 @@ static long k(long r) { if (r < 0) { errno = (int)-r; return -1; } return r; }
 #define truncate(p, n) (int)K(479, p, n, 0, 0, 0, 0)
 
 static int say_returns;
+/* What the runner keeps for each thread of the program, reached through the GS base (which
+ * Linux x86-64 programs do not use): the registers a stub saves, the runner's own stack for
+ * this thread, both thread pointers, the signal mask, the vector registers across a call.
+ * The first 0x140 bytes have the layout of the saved registers in a signal context (R_*). */
+struct thread {
+    uint64_t context[40];       /* 0x000 */
+    uint64_t site;              /* 0x140: which rewritten system call a stub came from */
+    uint8_t *stack_top;         /* 0x148 */
+    struct thread *self;        /* 0x150 */
+    uint64_t host, guest;       /* 0x158, 0x160: the runner's thread pointer, the program's */
+    uint64_t mask;              /* 0x168: the program's signal mask, Linux numbering, bit n-1 */
+    int own_stack, tid;         /* 0x170: on the runner's stack (came by a stub), not the program's (came by a trap) */
+    uint64_t clear_tid;         /* 0x178: where to write 0 and wake when this thread ends */
+    long ended;                 /* 0x180 */
+    uint8_t unused[0x200 - 0x188];
+    uint8_t vectors[512];       /* 0x200 */
+    struct thread *next;
+} __attribute__((aligned(64)));
+_Static_assert(__builtin_offsetof(struct thread, site) == 0x140 && __builtin_offsetof(struct thread, stack_top) == 0x148 &&
+               __builtin_offsetof(struct thread, self) == 0x150 && __builtin_offsetof(struct thread, vectors) == 0x200, "the stubs' assembly uses these offsets");
+static struct thread first_thread;
+static inline struct thread *me(void) { struct thread *thread; __asm__("mov %%gs:0x150, %0" : "=r"(thread)); return thread; }
+static void set_gs(struct thread *thread) { uint64_t value = (uint64_t)thread; thread->self = thread; sys3(165, 131, &value, 0); } /* AMD64_SET_GSBASE */
+#define host_fs (me()->host)
+#define guest_fs (me()->guest)
+#define blocked (me()->mask)
+#define fpu_state (me()->vectors)
+#define on_own_stack (me()->own_stack)
+
 static void say(const char *format, ...)
 {
     char line[400];
@@ -1112,7 +1140,6 @@ static const uint8_t to_bsd[32] = {0, 1, 2, 3, 4, 5, 6, 10, 8, 9, 30, 11, 31, 13
 static const uint8_t to_linux[32] = {0, 1, 2, 3, 4, 5, 6, 0, 8, 9, 7, 11, 31, 13, 14, 15, 23, 19, 20, 18, 17, 21, 22, 29, 24, 25, 26, 27, 28, 0, 10, 12};
 struct lx_action { uint64_t handler, flags, restorer, mask; };
 static struct lx_action actions[65];
-static uint64_t blocked;            /* the program's signal mask, Linux numbering, bit n-1 */
 static volatile uint64_t waiting;   /* arrived while the runner was busy; delivered at the next system call */
 struct raw_sigaction { void *handler; int flags; uint32_t mask[4]; };
 static void on_trap(int sig, void *info, uint64_t *context);
@@ -1203,12 +1230,10 @@ static void default_action(int bsd)
     _exit(128 + bsd);
 }
 
-uint8_t fpu_state[512] __attribute__((aligned(64), used)); /* the program's vector registers across a trap */
 
 /* Put the program into its handler for `lx`: a Linux signal frame on its stack (return
  * address, context, details, vector registers), its registers set as a call would. When
  * the handler returns it makes the rt_sigreturn system call, which undoes this. */
-static int on_own_stack; /* the runner is on its own stack (came by a stub), not on the program's (came by a trap) */
 static void deliver(int lx, uint64_t *context, const uint8_t *vectors, uint64_t mask_after)
 {
     struct lx_action *action = &actions[lx];
@@ -1267,7 +1292,7 @@ static int next_waiting(int now)
  * lets a function use under its stack pointer. */
 __attribute__((naked, noreturn)) static void resume(uint64_t *context)
 {
-    __asm__("fxrstor64 fpu_state(%rip)\n"
+    __asm__("fxrstor64 %gs:0x200\n"
             "mov 0xf8(%rdi), %rsp\n"
             "mov 0xe0(%rdi), %rax\n mov %rax, -0x100(%rsp)\n"
             "mov 0xf0(%rdi), %rax\n mov %rax, -0x108(%rsp)\n"
@@ -2207,9 +2232,11 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
 {
     if (flags & 0x10000) { if (trace) say("[lxrun: threads are not provided]\n"); return -38; }
     fflush(NULL);
+    struct thread *thread = me();
     pid_t pid = fork();
     if (pid < 0) return -lx_errno(errno);
     if (pid == 0) {
+        set_gs(thread); /* the child is this thread alone */
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
         collected_signals = 1; caught_bsd = 0;
@@ -2263,7 +2290,7 @@ static void step(uint64_t *context, uint64_t again)
 static void on_trap(int sig, void *info, uint64_t *context)
 {
     (void)sig; (void)info;
-    __asm__ volatile("fxsave64 fpu_state(%rip)");
+    __asm__ volatile("fxsave64 %gs:0x200");
     uint64_t live = get_fs();
     set_fs(host_fs);
     uint8_t *at = (uint8_t *)context[R_RIP];
@@ -2283,15 +2310,15 @@ static void on_trap(int sig, void *info, uint64_t *context)
  * go into the same layout a trap gives, the runner continues on a stack of its own, and
  * afterwards the program is resumed from that layout: at the stub's second half, or
  * wherever a signal handler or its return says. Nothing here needs the kernel. */
-uint64_t thunk_context[40] __attribute__((used));
-uint64_t thunk_id __attribute__((used));
-uint8_t thunk_stack[256 * 1024] __attribute__((aligned(64), used));
+uint8_t thunk_stack[256 * 1024] __attribute__((aligned(64), used)); /* the first thread's; others get their own */
 __attribute__((used)) void thunk_c(void)
 {
+    struct thread *thread = me();
+    uint64_t *context = thread->context;
     /* The commonest calls on plain descriptors, answered without leaving the program's thread
      * pointer (nothing here may touch the C library): two kernel entries fewer each. */
-    if (!trace && !(waiting & ~blocked) && !collect_due()) {
-        uint64_t *context = thunk_context, a = context[R_RDI], b = context[R_RSI], c = context[R_RDX], d = context[R_R10];
+    if (!trace && !(waiting & ~thread->mask) && !collect_due()) {
+        uint64_t a = context[R_RDI], b = context[R_RSI], c = context[R_RDX], d = context[R_R10];
         long r = 0;
         int fast = 1;
         switch ((long)context[R_RAX]) {
@@ -2312,55 +2339,58 @@ __attribute__((used)) void thunk_c(void)
         }
         if (fast && r != -EINTR) { /* an interrupted one is made again the full way, where the signal is seen to */
             context[R_RAX] = (uint64_t)(r < 0 ? -lx_errno((int)-r) : r);
-            context[R_RIP] = site_tail[thunk_id];
+            context[R_RIP] = site_tail[thread->site];
             return;
         }
     }
-    set_fs(host_fs);
-    on_own_stack = 1;
-    thunk_context[R_RIP] = site_tail[thunk_id];
-    step(thunk_context, site_again[thunk_id]);
-    on_own_stack = 0;
-    set_fs(guest_fs);
+    set_fs(thread->host);
+    thread->own_stack = 1;
+    context[R_RIP] = site_tail[thread->site];
+    step(context, site_again[thread->site]);
+    thread->own_stack = 0;
+    set_fs(thread->guest);
 }
+/* Load the registers kept for this thread and continue the program there. */
 __attribute__((naked)) void thunk_entry(void)
 {
-    __asm__("mov %rax, thunk_context+0x78(%rip)\n"
-            "pop %rax\n mov %rax, thunk_id(%rip)\n"
-            "lea 0x90(%rsp), %rax\n mov %rax, thunk_context+0xf8(%rip)\n"
-            "mov %rdi, thunk_context+0x48(%rip)\n mov %rsi, thunk_context+0x50(%rip)\n mov %rdx, thunk_context+0x58(%rip)\n"
-            "mov %rcx, thunk_context+0x60(%rip)\n mov %r8, thunk_context+0x68(%rip)\n mov %r9, thunk_context+0x70(%rip)\n"
-            "mov %rbx, thunk_context+0x80(%rip)\n mov %rbp, thunk_context+0x88(%rip)\n mov %r10, thunk_context+0x90(%rip)\n"
-            "mov %r11, thunk_context+0x98(%rip)\n mov %r12, thunk_context+0xa0(%rip)\n mov %r13, thunk_context+0xa8(%rip)\n"
-            "mov %r14, thunk_context+0xb0(%rip)\n mov %r15, thunk_context+0xb8(%rip)\n"
-            "pushfq\n pop %rax\n mov %rax, thunk_context+0xf0(%rip)\n"
-            "fxsave64 fpu_state(%rip)\n"
-            "lea thunk_stack+262080(%rip), %rsp\n"
+    __asm__("mov %rax, %gs:0x78\n"
+            "pop %rax\n mov %rax, %gs:0x140\n"
+            "lea 0x90(%rsp), %rax\n mov %rax, %gs:0xf8\n"
+            "mov %rdi, %gs:0x48\n mov %rsi, %gs:0x50\n mov %rdx, %gs:0x58\n"
+            "mov %rcx, %gs:0x60\n mov %r8, %gs:0x68\n mov %r9, %gs:0x70\n"
+            "mov %rbx, %gs:0x80\n mov %rbp, %gs:0x88\n mov %r10, %gs:0x90\n"
+            "mov %r11, %gs:0x98\n mov %r12, %gs:0xa0\n mov %r13, %gs:0xa8\n"
+            "mov %r14, %gs:0xb0\n mov %r15, %gs:0xb8\n"
+            "pushfq\n pop %rax\n mov %rax, %gs:0xf0\n"
+            "fxsave64 %gs:0x200\n"
+            "mov %gs:0x148, %rsp\n"
             "cld\n"
             "call thunk_c\n"
-            "fxrstor64 fpu_state(%rip)\n"
-            "lea thunk_stack+262080(%rip), %rsp\n"
-            "pushq thunk_context+0xf0(%rip)\n popfq\n"
-            "mov thunk_context+0x78(%rip), %rax\n mov thunk_context+0x80(%rip), %rbx\n mov thunk_context+0x60(%rip), %rcx\n"
-            "mov thunk_context+0x58(%rip), %rdx\n mov thunk_context+0x50(%rip), %rsi\n mov thunk_context+0x48(%rip), %rdi\n"
-            "mov thunk_context+0x88(%rip), %rbp\n mov thunk_context+0x68(%rip), %r8\n mov thunk_context+0x70(%rip), %r9\n"
-            "mov thunk_context+0x90(%rip), %r10\n mov thunk_context+0x98(%rip), %r11\n mov thunk_context+0xa0(%rip), %r12\n"
-            "mov thunk_context+0xa8(%rip), %r13\n mov thunk_context+0xb0(%rip), %r14\n mov thunk_context+0xb8(%rip), %r15\n"
-            "mov thunk_context+0xf8(%rip), %rsp\n"
-            "jmp *thunk_context+0xe0(%rip)\n");
+            ".globl thread_resume\n thread_resume:\n"
+            "fxrstor64 %gs:0x200\n"
+            "mov %gs:0x148, %rsp\n"
+            "pushq %gs:0xf0\n popfq\n"
+            "mov %gs:0x78, %rax\n mov %gs:0x80, %rbx\n mov %gs:0x60, %rcx\n"
+            "mov %gs:0x58, %rdx\n mov %gs:0x50, %rsi\n mov %gs:0x48, %rdi\n"
+            "mov %gs:0x88, %rbp\n mov %gs:0x68, %r8\n mov %gs:0x70, %r9\n"
+            "mov %gs:0x90, %r10\n mov %gs:0x98, %r11\n mov %gs:0xa0, %r12\n"
+            "mov %gs:0xa8, %r13\n mov %gs:0xb0, %r14\n mov %gs:0xb8, %r15\n"
+            "mov %gs:0xf8, %rsp\n"
+            "jmp *%gs:0xe0\n");
 }
 
 /* Once, before any program runs: find where the kernel keeps the interrupted code's vector
  * registers in a signal context, by trapping with a known value in one of them. (The kernel
  * may hand a handler fresh vector registers; then the saved ones are the only copy.) */
 static const uint8_t probe_value[16] = {0x5a, 0xc3, 0x11, 0x7e, 0x9d, 0x02, 0xf4, 0x68, 0x3b, 0xe7, 0x90, 0x1c, 0xa5, 0x4d, 0x76, 0x2f};
-static int probe_live;
+static int probe_live, probe_gs;
 static void on_probe(int sig, void *info, uint64_t *context)
 {
     (void)sig; (void)info;
     uint8_t now[16];
     __asm__ volatile("movdqu %%xmm7, %0" : "=m"(now));
     probe_live = memcmp(now, probe_value, 16) == 0;
+    probe_gs = me() == &first_thread;
     const uint8_t *bytes = (const uint8_t *)context;
     for (int offset = 0x100; offset + 512 <= 0x700; offset += 8)
         if (memcmp(bytes + offset + 160 + 7 * 16, probe_value, 16) == 0) { fp_offset = offset; break; }
@@ -2405,6 +2435,7 @@ static void probe_context(void)
     }
     sys3(340, 3, none, 0);
     if (getenv("LXRUN_JUMP")) by_kernel = 0;
+    if (!probe_gs) { say("lxrun: this console does not keep the GS base for a signal handler; the runner depends on it\n"); _exit(125); }
     if (trace) say("[lxrun: context: vector registers +0x%x (a handler %s them live), thread pointer at %d place(s) from +0x%x, mask +0x%x; return through the kernel: %s]\n",
                    (unsigned)fp_offset, probe_live ? "also has" : "does not have", fs_count, fs_count ? (unsigned)fs_slots[0] * 8 : 0u, (unsigned)mask_offset, by_kernel ? "yes" : "no");
 }
@@ -2739,6 +2770,9 @@ static int diagnose(const char *folder)
 
 int main(int argc, char **argv)
 {
+    first_thread.stack_top = thunk_stack + sizeof thunk_stack - 64;
+    set_gs(&first_thread);
+    first_thread.host = first_thread.guest = get_fs();
     trace = getenv("LXRUN_TRACE") != NULL;
     int arg = 1;
     for (; arg < argc && argv[arg][0] == '-' && argv[arg][1]; arg++) {
