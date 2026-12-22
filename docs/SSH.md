@@ -106,7 +106,7 @@ make release
 
 This builds both internal server assets, the signed native app folder, and the
 installable ZIP. The native-app toolchain and runtime follow the recommended
-boilerplate. Its bundled servers use pinned SDK v0.45. If building the internal
+boilerplate. Its bundled servers use pinned SDK v0.50. If building the internal
 SSH asset alone, `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk make ssh` uses an existing
 SDK installation. `make ssh` is a developer target, not the app deliverable.
 

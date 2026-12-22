@@ -6,10 +6,11 @@
   `c2acdc91967b6a87a87d9506438985d31e75fe5b7159c05d87036bff2bf968a8`.
 - shsrv: <https://github.com/ps5-payload-dev/shsrv>, commit
   `6f320637d56d344a0e7797753099e33238bbf146`, existing vendored root sources and
-  core command bundle in `third_party/shsrv`.
+  core command bundle in `third_party/shsrv`. `elfldr.c` also carries a
+  firmware 14.xx launch fix.
 - wolfSSL v5.9.4-stable: <https://github.com/wolfSSL/wolfssl/tree/v5.9.4-stable>.
 - wolfSSH v1.6.0-stable: <https://github.com/wolfSSL/wolfssh/tree/v1.6.0-stable>.
-- PS5 payload SDK v0.45: <https://github.com/ps5-payload-dev/sdk/releases/tag/v0.45>.
+- PS5 payload SDK v0.50: <https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50>.
 
 Crypto archive URLs and SHA256 values are pinned in `tools/prepare-ssh.py`.
 All four source projects above use GPL licensing; retain their notices and

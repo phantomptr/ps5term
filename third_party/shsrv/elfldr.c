@@ -642,6 +642,56 @@ elfldr_rfork_entry(void* ctx) {
 
 
 /**
+ * Run a stopped process until it hits addr, then restore the instruction there.
+ **/
+static int
+elfldr_break_at(pid_t pid, intptr_t addr) {
+  uint8_t int3instr = 0xcc;
+  uint8_t orginstr;
+  int status;
+
+  if(kernel_mprotect(pid, addr, PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC) ||
+     pt_copyout(pid, addr, &orginstr, sizeof(orginstr)) ||
+     pt_copyin(pid, &int3instr, addr, sizeof(int3instr)) ||
+     pt_continue(pid, SIGCONT) || waitpid(pid, &status, 0) == -1 ||
+     !WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP ||
+     pt_copyin(pid, &orginstr, addr, sizeof(orginstr))) {
+    return -1;
+  }
+
+  return 0;
+}
+
+
+/**
+ * Let the kernel assign process parameters (syscall 599). Injecting the syscall
+ * breaks on 14.xx, so there libkernel makes the call and we stop just after it.
+ **/
+static int
+elfldr_relocate(pid_t pid) {
+  intptr_t entry;
+
+  if(kernel_get_fw_version() < 0x14000000) {
+    return pt_syscall(pid, 599) ? -1 : 0;
+  }
+  if(!(entry=kernel_dynlib_entry_addr(pid, 1))) {
+    return -1;
+  }
+
+  return elfldr_break_at(pid, entry + 15);
+}
+
+
+/**
+ * Offset from the eboot entry to the invocation of main().
+ **/
+static intptr_t
+elfldr_main_offset(void) {
+  return kernel_get_fw_version() < 0x14000000 ? 58 : 63;
+}
+
+
+/**
  * Execute an ELF inside a new process.
  **/
 pid_t
@@ -701,7 +751,7 @@ elfldr_spawn(int stdin_fd, int stdout_fd, int stderr_fd,
   // The proc is now in the STOP state, with the instruction pointer pointing
   // at the libkernel entry. Let the kernel assign process parameters accessed
   // via sceKernelGetProcParam()
-  if(pt_syscall(pid, 599)) {
+  if(elfldr_relocate(pid)) {
     puts("sys_dynlib_process_needed_and_relocate failed");
     pt_detach(pid, SIGKILL);
     return -1;
@@ -716,7 +766,7 @@ elfldr_spawn(int stdin_fd, int stdout_fd, int stderr_fd,
     pt_detach(pid, SIGKILL);
     return -1;
   }
-  brkpoint += 58;// offset to invocation of main()
+  brkpoint += elfldr_main_offset();// offset to invocation of main()
 
   if(kernel_mprotect(pid, brkpoint, PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC)) {
     puts("kernel_mprotect failed");
