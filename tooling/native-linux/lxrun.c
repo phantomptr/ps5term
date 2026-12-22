@@ -31,6 +31,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <netinet/in.h>
 #include <sys/mount.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -145,6 +146,8 @@ struct thread {
     uint8_t unused[0x200 - 0x188];
     uint8_t vectors[512];       /* 0x200 */
     uint64_t set_parent, set_child; /* where a new thread's number is to be written */
+    uint64_t alt_stack, alt_size;   /* the stack this thread asked to have its signal handlers run on (sigaltstack) */
+    uint64_t guest_rsp;             /* the program's stack pointer at the system call being answered */
     volatile int started;
 } __attribute__((aligned(64)));
 _Static_assert(__builtin_offsetof(struct thread, site) == 0x140 && __builtin_offsetof(struct thread, stack_top) == 0x148 &&
@@ -728,8 +731,23 @@ static int patch_from(uint8_t *memory, size_t size, const struct seen_site *site
 /* The same for a piece of a program or library file placed at `memory`: only its sections
  * of code are gone through, each from its own start. Other executable-looking parts (the
  * file's headers, tables of constants) are left alone. */
+/* Which file each piece of code in memory came from, for a crash report (see on_fault). */
+static struct module { uint64_t start, size, offset; char name[72]; } modules[96];
+static int nmodules;
+static void module_note(const uint8_t *memory, size_t size, int fd, uint64_t offset)
+{
+    const char *path = fd >= 0 && fd < 1024 && fd_paths[fd] ? fd_paths[fd] : exe_path;
+    struct module *m = NULL;
+    for (int i = 0; i < nmodules && !m; i++) if (modules[i].start == (uint64_t)memory) m = &modules[i]; /* placed again at the same address */
+    if (!m && nmodules < (int)(sizeof modules / sizeof *modules)) m = &modules[nmodules++];
+    if (!m) return;
+    size_t length = strlen(path);
+    m->start = (uint64_t)memory; m->size = size; m->offset = offset;
+    snprintf(m->name, sizeof m->name, "%s%s", length >= sizeof m->name ? "..." : "", length >= sizeof m->name ? path + length - (sizeof m->name - 4) : path);
+}
 static unsigned patch_file(uint8_t *memory, size_t size, int fd, uint64_t offset)
 {
+    module_note(memory, size, fd, offset);
     struct { uint8_t ident[16]; uint16_t type, machine; uint32_t version; uint64_t entry, phoff, shoff; uint32_t flags; uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx; } head;
     struct section { uint32_t name, type; uint64_t flags, address, offset, size; uint32_t link, info; uint64_t align, entry_size; } *sections = NULL;
     static struct seen_site found[32768];
@@ -1032,7 +1050,7 @@ static int my_terminal;       /* this process's controlling terminal, or -1 */
 /* What a descriptor is, when it is not simply the PS5's: the terminal, or one of the devices
  * a program expects and the PS5 does not let it open (/dev/null, zero, urandom). Those are
  * backed by the read end of a closed pipe and answered here. */
-enum { FD_PLAIN, FD_TERMINAL, FD_PTY, FD_TIMER, FD_NULL, FD_ZERO, FD_RANDOM, FD_EVENT };
+enum { FD_PLAIN, FD_TERMINAL, FD_PTY, FD_TIMER, FD_NETLINK, FD_NULL, FD_ZERO, FD_RANDOM, FD_EVENT };
 static int16_t event_peer[1024]; /* for an event descriptor: the hidden end its counts are written to; for the master of a pseudo-terminal: its slave's end */
 static uint8_t fd_kinds[1024];
 static int fd_high = 2; /* the highest descriptor seen, so that exec need not ask about all 1024 */
@@ -1053,7 +1071,7 @@ static void peer_release(int fd)
     if (fd < 0 || fd >= 1024 || event_peer[fd] <= 0) return;
     int peer = event_peer[fd], others = 0;
     event_peer[fd] = 0;
-    for (int i = 0; i <= fd_high && i < 1024; i++) if (i != fd && event_peer[i] == peer && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY)) others++;
+    for (int i = 0; i <= fd_high && i < 1024; i++) if (i != fd && event_peer[i] == peer && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY || fd_kinds[i] == FD_NETLINK)) others++;
     if (others) return;
     if (fd_kinds[fd] == FD_PTY && terminals && fd_term[fd] && terminals[fd_term[fd]].owner == getpid()) terminals[fd_term[fd]].used = 0; /* not when a forked process closes its copy */
     sys3(6, peer, 0, 0);
@@ -1473,7 +1491,10 @@ static void deliver(int lx, uint64_t *context, const uint8_t *vectors, uint64_t 
      * frames sit on the program's stack just under its stack pointer, and are in use until
      * the handler is entered. */
     uint64_t sp = (context[R_RSP] - 128 - 512) & ~63ul;
-    if (!on_own_stack) { uint64_t below = ((uint64_t)__builtin_frame_address(0) - 32768 - 512) & ~63ul; if (below < sp) sp = below; }
+    struct thread *thread = me();
+    int other_stack = (action->flags & 0x08000000) && thread->alt_size && !(context[R_RSP] - thread->alt_stack < thread->alt_size); /* SA_ONSTACK, and not on it already */
+    if (other_stack) sp = (thread->alt_stack + thread->alt_size - 512) & ~63ul;
+    else if (!on_own_stack) { uint64_t below = ((uint64_t)__builtin_frame_address(0) - 32768 - 512) & ~63ul; if (below < sp) sp = below; }
     uint8_t *saved_vectors = (uint8_t *)sp;
     memcpy(saved_vectors, vectors, 512);
     sp = ((sp - 448) & ~15ul) - 8;
@@ -1483,6 +1504,7 @@ static void deliver(int lx, uint64_t *context, const uint8_t *vectors, uint64_t 
     uint64_t *uc = frame + 1, *g = uc + 5;
     static const uint8_t order[18] = {R_R8, R_R9, R_R10, R_R11, R_R12, R_R13, R_R14, R_R15, R_RDI, R_RSI, R_RBP, R_RBX, R_RDX, R_RAX, R_RCX, R_RSP, R_RIP, R_RFLAGS};
     for (int i = 0; i < 18; i++) g[i] = context[order[i]];
+    uc[2] = thread->alt_stack; uc[3] = thread->alt_size ? (other_stack || context[R_RSP] - thread->alt_stack < thread->alt_size ? 1 : 0) : 2; uc[4] = thread->alt_size; /* uc_stack */
     g[18] = 0x33 | 0x2bull << 48;
     g[23] = (uint64_t)saved_vectors;
     uc[37] = mask_after;
@@ -1594,6 +1616,74 @@ static void on_signal(int bsd, uint8_t *info, uint64_t *context)
 }
 
 /* A fault in the program: say where and end, as a shell would report a crash. */
+/* A program crashed: say where, in terms of its files ("libc.musl-x86_64.so.1 + 0x1234" can be
+ * looked up with addr2line or objdump on that file), and keep a fuller report in
+ * /data/ps5term/crash. The "calls" are the stack's words that are return addresses into the
+ * program's code and follow a call instruction: likely callers, innermost first, not a
+ * proven chain. */
+static const char *where(uint64_t address, char *text, size_t room)
+{
+    for (int i = 0; i < nmodules; i++)
+        if (address - modules[i].start < modules[i].size) { snprintf(text, room, "%s + 0x%llx", modules[i].name, (unsigned long long)(address - modules[i].start + modules[i].offset)); return text; }
+    snprintf(text, room, "0x%llx (%s)", (unsigned long long)address, in_program(address) ? "the program's memory, no file" : "not the program's code");
+    return text;
+}
+static int readable(uint64_t address) { return address > 0x10000 && sys6(65, (long)page_down(address), HOST_PAGE, 1, 0, 0, 0) >= 0; } /* msync says whether it is mapped */
+static void crash_line(int file, int screen, const char *format, ...)
+{
+    char line[400];
+    va_list list;
+    va_start(list, format);
+    int size = vsnprintf(line, sizeof line - 1, format, list);
+    va_end(list);
+    if (size > (int)sizeof line - 2) size = (int)sizeof line - 2;
+    line[size] = '\n';
+    if (file >= 0) write(file, line, (size_t)size + 1);
+    if (screen) { line[size] = 0; say("%s\n", line); }
+}
+static void crash_report(int sig, int lx, const uint64_t *context, uint64_t touched)
+{
+    static const char *const names[] = {"", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL (not an instruction the CPU has)", "SIGTRAP", "SIGABRT", "SIGBUS (bad memory access)", "SIGFPE (arithmetic)", "SIGKILL", "SIGUSR1", "SIGSEGV (bad memory access)"};
+    char text[160], path[96];
+    uint64_t rip = context[R_RIP], rsp = context[R_RSP];
+    int file = -1;
+    mkdir("/data/ps5term/crash", 0777);
+    snprintf(path, sizeof path, "/data/ps5term/crash/lx-%lld-%d.txt", (long long)time(NULL), my_pid);
+    file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    crash_line(file, 1, "[lxrun: %s crashed: %s]", exe_path, lx > 0 && lx < 12 ? names[lx] : "a signal");
+    crash_line(file, 1, "[  at %s, touching 0x%llx]", where(rip, text, sizeof text), (unsigned long long)touched);
+    crash_line(file, 0, "process %d, PS5 signal %d (Linux %d), instruction at 0x%llx", my_pid, sig, lx, (unsigned long long)rip);
+    crash_line(file, 0, "registers:");
+    crash_line(file, 0, "  rax %016llx rbx %016llx rcx %016llx rdx %016llx", (unsigned long long)context[R_RAX], (unsigned long long)context[R_RBX], (unsigned long long)context[R_RCX], (unsigned long long)context[R_RDX]);
+    crash_line(file, 0, "  rsi %016llx rdi %016llx rbp %016llx rsp %016llx", (unsigned long long)context[R_RSI], (unsigned long long)context[R_RDI], (unsigned long long)context[R_RBP], (unsigned long long)rsp);
+    crash_line(file, 0, "  r8  %016llx r9  %016llx r10 %016llx r11 %016llx", (unsigned long long)context[R_R8], (unsigned long long)context[R_R9], (unsigned long long)context[R_R10], (unsigned long long)context[R_R11]);
+    crash_line(file, 0, "  r12 %016llx r13 %016llx r14 %016llx r15 %016llx", (unsigned long long)context[R_R12], (unsigned long long)context[R_R13], (unsigned long long)context[R_R14], (unsigned long long)context[R_R15]);
+    crash_line(file, 0, "  flags %llx", (unsigned long long)context[R_RFLAGS]);
+    if (in_program(rip) && readable(rip - 16) && readable(rip + 16)) {
+        const uint8_t *code = (const uint8_t *)rip;
+        char hex[2][64];
+        for (int i = 0; i < 16; i++) { snprintf(hex[0] + i * 3, 4, "%02x ", code[i - 16]); snprintf(hex[1] + i * 3, 4, "%02x ", code[i]); }
+        crash_line(file, 0, "code before: %s", hex[0]);
+        crash_line(file, 0, "code there:  %s", hex[1]);
+    }
+    crash_line(file, 0, "calls (likely, innermost first):");
+    int found = 0;
+    for (uint64_t at = rsp & ~7ull, page = 0; found < 24 && at < (rsp & ~7ull) + 16384; at += 8) {
+        if (page_down(at) != page) { page = page_down(at); if (!readable(at)) break; }
+        uint64_t word = *(const uint64_t *)at;
+        int in_code = 0;
+        for (int i = 0; i < nmodules && !in_code; i++) in_code = word - modules[i].start < modules[i].size && word - modules[i].start >= 8;
+        if (!in_code || !readable(word - 8)) continue;
+        const uint8_t *before = (const uint8_t *)word;
+        if (before[-5] != 0xe8 && before[-2] != 0xff && before[-3] != 0xff && before[-6] != 0xff && before[-7] != 0xff) continue; /* not after a call */
+        crash_line(file, found < 4, found < 4 ? "[  called from %s]" : "  called from %s", where(word, text, sizeof text));
+        found++;
+    }
+    if (!found) crash_line(file, 0, "  (none found)");
+    crash_line(file, 0, "files in memory:");
+    for (int i = 0; i < nmodules; i++) crash_line(file, 0, "  %012llx-%012llx file offset 0x%llx %s", (unsigned long long)modules[i].start, (unsigned long long)(modules[i].start + modules[i].size), (unsigned long long)modules[i].offset, modules[i].name);
+    if (file >= 0) { close(file); say("[  full report: %s]\n", path); }
+}
 static void on_fault(int sig, void *info, uint64_t *context)
 {
     uint64_t live = get_fs();
@@ -1608,18 +1698,7 @@ static void on_fault(int sig, void *info, uint64_t *context)
         leave(context);
         return;
     }
-    say("[lxrun: %s: signal %d at %s %llx, touching %llx]\n", exe_path, sig, in_program(rip) ? "program address" : "runner address",
-        (unsigned long long)rip, (unsigned long long)address);
-    if (in_program(rip) && in_program(rip - 24) && in_program(rip + 24)) {
-        const uint8_t *code = (const uint8_t *)rip;
-        say("[  code before: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x]\n", code[-16], code[-15], code[-14], code[-13], code[-12], code[-11],
-            code[-10], code[-9], code[-8], code[-7], code[-6], code[-5], code[-4], code[-3], code[-2], code[-1]);
-        say("[  code there:  %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x]\n", code[0], code[1], code[2], code[3], code[4], code[5], code[6],
-            code[7], code[8], code[9], code[10], code[11], code[12], code[13], code[14], code[15]);
-    }
-    for (int i = 0; i < nregions && i < 12; i++) say("[  code gone through: %p + %zx]\n", (void *)regions[i].start, regions[i].size);
-    say("[  registers: rax %llx rdi %llx rsi %llx rdx %llx rsp %llx]\n", (unsigned long long)context[R_RAX], (unsigned long long)context[R_RDI], (unsigned long long)context[R_RSI],
-        (unsigned long long)context[R_RDX], (unsigned long long)context[R_RSP]);
+    crash_report(sig, lx, context, address);
     terminal_end();
     _exit(128 + sig);
 }
@@ -1748,14 +1827,15 @@ __attribute__((noreturn, used)) void exec_finish(void)
         int flags = fcntl(fd, F_GETFD), kept_for = -1;
         if (flags < 0 || !(flags & FD_CLOEXEC)) continue;
         for (int i = 0; i <= fd_high && i < 1024 && kept_for < 0; i++) /* the hidden end of a descriptor that stays */
-            if (event_peer[i] == fd && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY) && (fcntl(i, F_GETFD) & FD_CLOEXEC) == 0) kept_for = i;
+            if (event_peer[i] == fd && (fd_kinds[i] == FD_EVENT || fd_kinds[i] == FD_PTY || fd_kinds[i] == FD_NETLINK) && (fcntl(i, F_GETFD) & FD_CLOEXEC) == 0) kept_for = i;
         if (kept_for >= 0) continue;
-        if (fd_kinds[fd] == FD_EVENT || fd_kinds[fd] == FD_PTY) peer_release(fd);
+        if (fd_kinds[fd] == FD_EVENT || fd_kinds[fd] == FD_PTY || fd_kinds[fd] == FD_NETLINK) peer_release(fd);
         close(fd); fd_mark(fd, FD_PLAIN); folder_forget(fd); fd_path_set(fd, NULL);
     }
     for (int lx = 1; lx <= 64; lx++) if (actions[lx].handler > 1) { memset(&actions[lx], 0, sizeof actions[lx]); sync_action(lx); }
     for (int i = 0; i < nregions; i++) free(regions[i].bits);
     nregions = 0;
+    nmodules = 0;
     for (int i = 0; i < nspans; i++) munmap((void *)spans[i].start, spans[i].size);
     nspans = 0;
     for (int i = 0; i < 2; i++) if (pools[i].base) { pool_give(&pools[i], 0, pools[i].pages); pools[i].stubs_next = pools[i].stubs; }
@@ -1966,6 +2046,16 @@ static int message_flags(int lx)
     if (lx & 0x40) f |= MSG_DONTWAIT; if (lx & 0x100) f |= MSG_WAITALL; if (lx & 0x4000) f |= MSG_NOSIGNAL;
     return f;
 }
+/* MSG_TRUNC on a receive: Linux answers with the whole length of the datagram, however small
+ * the buffer (programs ask this way how much room the next one needs). Found by looking at
+ * it without taking it. Returns that length, 0 if the flag is not there, or a -errno. */
+static long whole_length(int fd, int lx_flags)
+{
+    uint8_t look[65536]; /* on the runner's own stack for this thread, which has room */
+    if (!(lx_flags & 0x20)) return 0;
+    ssize_t there = recv(fd, look, sizeof look, MSG_PEEK | (lx_flags & 0x40 ? MSG_DONTWAIT : 0));
+    return there < 0 ? -lx_errno(errno) : (long)there;
+}
 static int socket_option(int *level, int name)
 {
     if (*level == 1) { /* SOL_SOCKET */
@@ -1981,12 +2071,137 @@ static int socket_option(int *level, int name)
     return -1;
 }
 struct lx_msghdr { void *name; uint32_t name_size; struct iovec *iov; uint64_t iov_count; void *control; uint64_t control_size; int flags; };
+static uint32_t ids[6]; /* the user and group ids the program believes it has (see setresuid) */
+/* Netlink, as far as asking "which network interfaces, addresses and routes are there" goes:
+ * that is how a Linux program lists them (getifaddrs in every C library, Go, Rust). The
+ * descriptor is one end of a pair of datagram sockets; a request written to it is answered
+ * by writing Linux's answer into the other end. Two interfaces are shown: the loopback, and
+ * "eth0" with the address the console reaches the network from. */
+static uint32_t console_address(void)
+{
+    struct sockaddr_in far = {0}, mine = {0};
+    socklen_t size = sizeof mine;
+    int probe = socket(AF_INET, SOCK_DGRAM, 0);
+    uint32_t found = 0;
+    if (probe < 0) return 0;
+    far.sin_len = sizeof far; far.sin_family = AF_INET; far.sin_port = 0x3500 /* port 53, in network order */; far.sin_addr.s_addr = 0x01010101;
+    if (connect(probe, (void *)&far, sizeof far) == 0 && getsockname(probe, (void *)&mine, &size) == 0) found = mine.sin_addr.s_addr; /* nothing is sent */
+    close(probe);
+    return found;
+}
+static size_t nl_attribute(uint8_t *at, uint16_t type, const void *data, size_t size)
+{
+    uint16_t length = (uint16_t)(4 + size);
+    memcpy(at, &length, 2); memcpy(at + 2, &type, 2); memcpy(at + 4, data, size);
+    memset(at + 4 + size, 0, (4 - size % 4) % 4);
+    return (4 + size + 3) & ~(size_t)3;
+}
+static size_t nl_finish(uint8_t *message, size_t size, uint16_t type, uint16_t flags, uint32_t sequence)
+{
+    uint32_t length = (uint32_t)size, pid = (uint32_t)getpid();
+    memcpy(message, &length, 4); memcpy(message + 4, &type, 2); memcpy(message + 6, &flags, 2); memcpy(message + 8, &sequence, 4); memcpy(message + 12, &pid, 4);
+    return size;
+}
+static long netlink_request(int fd, const uint8_t *request, size_t size)
+{
+    uint8_t out[1024];
+    int to = event_peer[fd];
+    if (to <= 0) return -9;
+    for (size_t at = 0; at + 16 <= size;) {
+        uint32_t length, sequence; uint16_t type;
+        memcpy(&length, request + at, 4); memcpy(&type, request + at + 4, 2); memcpy(&sequence, request + at + 8, 4);
+        if (length < 16 || at + length > size) break;
+        int family = length > 16 ? request[at + 16] : 0, v4 = family == 0 || family == 2;
+        uint32_t address = console_address(), loopback = 0x0100007f /* 127.0.0.1, in network order as the rest */;
+        size_t used = 0;
+        if (type == 18 && v4) { /* RTM_GETLINK: the interfaces */
+            for (int i = 1; i <= 2; i++) {
+                uint8_t *m = out + used; size_t n = 16;
+                uint32_t flags = i == 1 ? 0x1 | 0x8 | 0x40 | 0x10000 : 0x1 | 0x2 | 0x40 | 0x1000 | 0x10000, mtu = i == 1 ? 65536 : 1500, change = 0;
+                uint16_t kind = i == 1 ? 772 : 1; int32_t index = i; uint8_t state = 6, hardware[6] = {0};
+                memset(m + n, 0, 16); memcpy(m + n + 2, &kind, 2); memcpy(m + n + 4, &index, 4); memcpy(m + n + 8, &flags, 4); memcpy(m + n + 12, &change, 4); n += 16;
+                n += nl_attribute(m + n, 3, i == 1 ? "lo" : "eth0", i == 1 ? 3 : 5); /* IFLA_IFNAME */
+                n += nl_attribute(m + n, 1, hardware, 6);                            /* IFLA_ADDRESS */
+                n += nl_attribute(m + n, 4, &mtu, 4);                                /* IFLA_MTU */
+                n += nl_attribute(m + n, 16, &state, 1);                             /* IFLA_OPERSTATE: up */
+                used += nl_finish(m, n, 16, 2, sequence);
+            }
+        } else if (type == 22 && v4) { /* RTM_GETADDR: their addresses */
+            for (int i = 1; i <= 2; i++) {
+                if (i == 2 && !address) continue;
+                uint8_t *m = out + used; size_t n = 16;
+                uint32_t index = (uint32_t)i, one = i == 1 ? loopback : address, broadcast = one | 0xff000000;
+                m[n] = 2; m[n + 1] = i == 1 ? 8 : 24; m[n + 2] = 0x80; m[n + 3] = i == 1 ? 254 : 0; memcpy(m + n + 4, &index, 4); n += 8; /* family, prefix, permanent, scope */
+                n += nl_attribute(m + n, 1, &one, 4); /* IFA_ADDRESS */
+                n += nl_attribute(m + n, 2, &one, 4); /* IFA_LOCAL */
+                if (i == 2) n += nl_attribute(m + n, 4, &broadcast, 4);
+                n += nl_attribute(m + n, 3, i == 1 ? "lo" : "eth0", i == 1 ? 3 : 5); /* IFA_LABEL */
+                used += nl_finish(m, n, 20, 2, sequence);
+            }
+        } else if (type == 26 && v4 && address) { /* RTM_GETROUTE: the way out, taken to be the first address of the console's network */
+            uint8_t *m = out; size_t n = 16;
+            uint32_t gateway = (address & 0x00ffffff) | 0x01000000, index = 2, table = 254;
+            memset(m + n, 0, 12); m[n] = 2; m[n + 4] = 254; m[n + 5] = 3; m[n + 7] = 1; n += 12; /* family, table main, protocol boot, a unicast route */
+            n += nl_attribute(m + n, 5, &gateway, 4); /* RTA_GATEWAY */
+            n += nl_attribute(m + n, 4, &index, 4);   /* RTA_OIF */
+            n += nl_attribute(m + n, 15, &table, 4);  /* RTA_TABLE */
+            used += nl_finish(m, n, 24, 2, sequence);
+        } else if (type != 18 && type != 22 && type != 26) { /* anything else: "not supported" */
+            int32_t error = -95;
+            memcpy(out + 16, &error, 4); memcpy(out + 20, request + at, 16);
+            write(to, out, nl_finish(out, 36, 2, 0, sequence));
+            at += (length + 3) & ~3u;
+            continue;
+        }
+        if (used) write(to, out, used);
+        memset(out + 16, 0, 4);
+        write(to, out, nl_finish(out, 20, 3, 2, sequence)); /* NLMSG_DONE */
+        at += (length + 3) & ~3u;
+    }
+    return (long)size;
+}
+static long netlink_open(int flags)
+{
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) != 0) return -lx_errno(errno);
+    int hidden = fcntl(pair[1], F_DUPFD, 740);
+    close(pair[1]);
+    if (hidden < 0) { close(pair[0]); return -24; }
+    int fd = settle(pair[0]);
+    if (fd >= 1024) { close(fd); close(hidden); return -24; }
+    fd_mark(fd, FD_NETLINK); folder_forget(fd); fd_path_set(fd, NULL);
+    event_peer[fd] = (int16_t)hidden;
+    if (hidden > fd_high) fd_high = hidden;
+    fcntl(hidden, F_SETFD, FD_CLOEXEC);
+    if (flags & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
+    if (flags & 0x80000) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+static void netlink_name(void *name, uint32_t *size, uint32_t pid)
+{
+    uint8_t address[12] = {16, 0, 0, 0};
+    memcpy(address + 4, &pid, 4);
+    if (name && size) { memcpy(name, address, *size < 12 ? *size : 12); *size = 12; }
+}
 static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
     uint8_t address[128];
     socklen_t size = sizeof address;
+    if (fd_kind((int)a) == FD_NETLINK && n != 41 && n != 53) switch (n) { /* a netlink socket (see netlink_request) */
+    case 49: case 42: return 0;                                                   /* bind, connect */
+    case 51: netlink_name((void *)b, (uint32_t *)c, (uint32_t)getpid()); return 0; /* getsockname */
+    case 52: netlink_name((void *)b, (uint32_t *)c, 0); return 0;
+    case 44: return netlink_request((int)a, (const uint8_t *)b, c);                /* sendto */
+    case 46: { const struct { void *name; uint32_t name_size; struct iovec *iov; uint64_t iov_count; } *m = (void *)b; long total = 0;
+        for (uint64_t i = 0; i < m->iov_count; i++) total += netlink_request((int)a, m->iov[i].iov_base, m->iov[i].iov_len);
+        return total; }
+    case 54: return 0;                                                            /* setsockopt */
+    case 55: if (d && e) { memset((void *)d, 0, *(uint32_t *)e < 4 ? *(uint32_t *)e : 4); } return 0;
+    default: break;                                                               /* receiving: as for any socket, and then the sender is named below */
+    }
     switch (n) {
     case 41: { /* socket */
+        if ((int)a == 16) return (int)c == 0 ? netlink_open((int)b) : -93; /* AF_NETLINK: only the routing kind */
         int fd = settle(socket(family_in((int)a), (int)b & 0xf, (int)c));
         if (fd < 0) return -lx_errno(errno);
         if (b & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
@@ -2009,9 +2224,13 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
     case 44: size = address_in((void *)e, (socklen_t)f, address);
         return result(sendto((int)a, (void *)b, c, message_flags((int)d), size ? (void *)address : NULL, size));
     case 45: {
+        long whole = whole_length((int)a, (int)d);
+        if (whole < 0) return whole;
         ssize_t got = recvfrom((int)a, (void *)b, c, message_flags((int)d), e ? (void *)address : NULL, e ? &size : NULL);
         if (got < 0) return -lx_errno(errno);
-        if (e) address_out(address, size, (void *)e, (uint32_t *)f);
+        if (whole > got) got = whole;
+        if (e && fd_kind((int)a) == FD_NETLINK) netlink_name((void *)e, (uint32_t *)f, 0); /* from the kernel */
+        else if (e) address_out(address, size, (void *)e, (uint32_t *)f);
         return got; }
     case 46: case 47: { /* sendmsg, recvmsg: control data is not passed */
         struct lx_msghdr *m = (void *)b;
@@ -2023,9 +2242,13 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
             return result(sendmsg((int)a, &h, message_flags((int)c)));
         }
         if (m->name) { h.msg_name = address; h.msg_namelen = sizeof address; }
+        long whole = whole_length((int)a, (int)c);
+        if (whole < 0) return whole;
         ssize_t got = recvmsg((int)a, &h, message_flags((int)c));
         if (got < 0) return -lx_errno(errno);
-        if (m->name) address_out(address, h.msg_namelen, m->name, &m->name_size);
+        if (whole > got) { got = whole; m->flags = 0x20; m->control_size = 0; return got; }
+        if (m->name && fd_kind((int)a) == FD_NETLINK) netlink_name(m->name, &m->name_size, 0);
+        else if (m->name) address_out(address, h.msg_namelen, m->name, &m->name_size);
         m->control_size = 0; m->flags = 0;
         return got; }
     case 307: case 299: { /* sendmmsg, recvmmsg: several messages in one call (a name lookup asks for both address kinds this way) */
@@ -2048,6 +2271,10 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
         if (name < 0) return 0; /* an option the PS5 has no match for: accepted */
         return result(setsockopt((int)a, level, name, (void *)d, (socklen_t)e)); }
     case 55: { int level = (int)b, name = socket_option(&level, (int)c);
+        if ((int)b == 1 && (int)c == 17 && d && e && *(uint32_t *)e >= 12) { /* SO_PEERCRED: who is at the other end of a local socket; here, always this user */
+            uint32_t who[3] = {(uint32_t)getpid(), ids[1], ids[4]};
+            memcpy((void *)d, who, 12); *(uint32_t *)e = 12; return 0;
+        }
         if (name < 0) return -92;
         socklen_t length = *(uint32_t *)e;
         if (getsockopt((int)a, level, name, (void *)d, &length) != 0) return -lx_errno(errno);
@@ -2177,9 +2404,9 @@ static void pts_stat(struct lx_stat *out, int number)
 }
 static void device_stat(struct lx_stat *out, int kind)
 {
-    static const uint16_t numbers[] = {0, 0x500, 0x502, 0, 0x103, 0x105, 0x109}; /* tty 5:0, ptmx 5:2, (a timer), null 1:3, zero 1:5, urandom 1:9 */
+    static const uint16_t numbers[] = {0, 0x500, 0x502, 0, 0, 0x103, 0x105, 0x109}; /* tty 5:0, ptmx 5:2, (a timer), (netlink), null 1:3, zero 1:5, urandom 1:9 */
     memset(out, 0, sizeof *out);
-    out->mode = 020666; out->nlink = 1; out->rdev = kind < 7 ? numbers[kind] : 0; out->ino = 100 + (uint64_t)kind; out->blksize = 4096; out->dev = 5;
+    out->mode = 020666; out->nlink = 1; out->rdev = kind < 8 ? numbers[kind] : 0; out->ino = 100 + (uint64_t)kind; out->blksize = 4096; out->dev = 5;
 }
 static long lx_stat_at(int dirfd, const char *path, struct lx_stat *out, int flags)
 {
@@ -2441,6 +2668,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 1: if (fd_kind((int)a) == FD_EVENT) return lx_event_write((int)a, (const uint8_t *)b, c);
         if (fd_kind((int)a) >= FD_NULL) return (long)c;
         if (fd_kind((int)a) == FD_PTY) return pty_input((int)a, (const uint8_t *)b, c);
+        if (fd_kind((int)a) == FD_NETLINK) return netlink_request((int)a, (const uint8_t *)b, c);
         if (fd_terminal((int)a)) return terminal_write((int)a, (const uint8_t *)b, c);
         return result(write((int)a, (void *)b, c));
     case 2: return lx_open(-100, (const char *)a, (int)b, (int)c);
@@ -2511,7 +2739,18 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         if (b) set_blocked(now);
         return 0; }
     case 127: *(uint64_t *)a = waiting & blocked; return 0;
-    case 131: return 0; /* sigaltstack: handlers run on the program's stack */
+    case 131: { /* sigaltstack(new, old): {address, flags, size} */
+        struct thread *thread = me();
+        struct { uint64_t address; int32_t flags, pad; uint64_t size; } *want = (void *)a, *old = (void *)b;
+        uint64_t rsp = thread->guest_rsp;
+        int on_it = thread->alt_size && rsp - thread->alt_stack < thread->alt_size;
+        if (old) { old->address = thread->alt_stack; old->size = thread->alt_size; old->flags = thread->alt_size ? on_it : 2; old->pad = 0; }
+        if (want) {
+            if (on_it) return -1; /* EPERM: not while a handler is running on it */
+            if (want->flags & 2) thread->alt_stack = thread->alt_size = 0; /* SS_DISABLE */
+            else { if (want->size < 2048) return -12; thread->alt_stack = want->address; thread->alt_size = want->size; }
+        }
+        return 0; }
     case 16: return lx_ioctl((int)a, b, c);
     case 17: if (fd_kind((int)a) != FD_PLAIN) return lx_read((int)a, (uint8_t *)b, c);
         return result(pread((int)a, (void *)b, c, (off_t)d));
@@ -2653,9 +2892,11 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
           memcpy((void *)c, target, (size_t)got); return got; }
     /* modes keep the owner's read and write: the program believes it is root, who needs neither */
     case 90: ONE_PATH(1); if (stat(host, &st) != 0) return -lx_errno(errno);
+        if (socket_shaped(&st)) return 0; /* the stand-in for a socket keeps its mode: that is what marks it */
         return result(chmod(host, ((mode_t)b & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
     case 268: dirfd = (int)a; path = (const char *)b; ONE_PATH(1);
         if (sys6(493, use, (long)host, (long)&st, 0, 0, 0) < 0) return -2;
+        if (socket_shaped(&st)) return 0;
         if (use == AT_FDCWD) return result(chmod(host, ((mode_t)c & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600)));
         return raw(sys6(490, use, (long)host, ((long)c & 0777) | (S_ISDIR(st.st_mode) ? 0700 : 0600), 0, 0, 0));
     case 91: if (fstat((int)a, &st) != 0) return -lx_errno(errno);
@@ -2813,6 +3054,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
  * the context is what the program is to continue with. */
 static void step(uint64_t *context, uint64_t again)
 {
+    me()->guest_rsp = context[R_RSP];
     int lx = next_waiting(0);
     if (lx) { /* a signal first; the system call is made again when its handler is done */
         context[R_RIP] = again;
