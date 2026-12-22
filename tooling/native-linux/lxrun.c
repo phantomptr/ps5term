@@ -62,6 +62,8 @@ static char root[512]; static size_t root_len;         /* -r: the folder the pro
 static char gcwd[PATHN] = "/";                         /* the program's working folder, as it sees it */
 static char exe_path[PATHN];                           /* the running program, as it sees it */
 static char *fd_paths[1024];                           /* under a root folder: the path each descriptor was opened by */
+#define SEEN_ROOM (8u << 20)
+static struct { volatile int busy; volatile uint32_t used; } *seen; /* what going through code found, shared by every process (see seen_find) */
 static int fp_offset = -1;                             /* where the context keeps the vector registers */
 static int fs_slots[4], fs_count;                      /* where it keeps the thread pointer */
 static int mask_offset = -1;                           /* where it keeps the signal mask */
@@ -384,6 +386,8 @@ static void pool_start(void)
     /* fixed-address programs: linkers put them at 0x200000 (lld) or 0x400000 (GNU ld) */
     uint8_t *low = mmap((void *)0x200000, 128ul << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_FIXED | MAP_EXCL, -1, 0);
     if (low != MAP_FAILED) { pools[1].base = low; pools[1].pages = (128ul << 20) / HOST_PAGE; }
+    void *shared = mmap(NULL, SEEN_ROOM, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    if (shared != MAP_FAILED) seen = shared;
     for (int i = 0; i < 2; i++) {
         if (!pools[i].base) continue;
         /* the last sixteenth holds the stubs that system calls jump to (near enough for a 32-bit jump) */
@@ -491,6 +495,48 @@ static int is_filler(const uint8_t *p, size_t left, unsigned *length)
  * a jump to a stub (no trap, so no kernel involved in getting to the runner); otherwise it
  * becomes an illegal instruction and the trap handler takes it. `start` must be the start of
  * an instruction. */
+/* What going through a file's code found is kept for every process started from this one (in
+ * memory they share), so that a program started again, by any of them, is not gone through
+ * again: its system calls are rewritten from the list. A file is known by its place on disk,
+ * size and time, and the piece of it that was placed. */
+struct seen_site { uint32_t at, end; uint8_t kind, before, after, returns; }; /* kind: 0 trap only, 1 moved from before (trap kept), 2 moved from after */
+struct seen_file { uint64_t device, number, size, time, offset, length; uint32_t count, bytes; };
+static struct seen_site *noting; /* while a file is gone through: what is found */
+static unsigned noted, noting_room;
+static uint8_t *noting_base;
+static void note_site(const uint8_t *at, const uint8_t *end, int kind, unsigned before, unsigned after, int returns)
+{
+    if (!noting) return;
+    if (noted >= noting_room) { noting = NULL; return; } /* too many: not kept */
+    noting[noted++] = (struct seen_site){(uint32_t)(at - noting_base), (uint32_t)(end - noting_base), (uint8_t)kind, (uint8_t)before, (uint8_t)after, (uint8_t)returns};
+}
+static const struct seen_file *seen_find(const struct seen_file *key)
+{
+    if (!seen) return NULL;
+    uint32_t used = seen->used;
+    for (uint32_t at = 16; at + sizeof *key <= used;) {
+        const struct seen_file *file = (const void *)((const uint8_t *)seen + at);
+        if (!file->bytes || at + file->bytes > used) break;
+        if (!memcmp(file, key, 48)) return file;
+        at += file->bytes;
+    }
+    return NULL;
+}
+static void seen_keep(const struct seen_file *key, const struct seen_site *sites, unsigned count)
+{
+    uint32_t bytes = (uint32_t)(sizeof *key + sizeof *sites * count + 7) & ~7u;
+    if (!seen) return;
+    for (int tries = 0; __sync_lock_test_and_set(&seen->busy, 1); tries++) if (tries > 100000) return; /* another process is adding one */
+    uint32_t used = seen->used < 16 ? 16 : seen->used;
+    if (used + bytes <= SEEN_ROOM && !seen_find(key)) {
+        struct seen_file *file = (void *)((uint8_t *)seen + used);
+        *file = *key; file->count = count; file->bytes = bytes;
+        memcpy(file + 1, sites, sizeof *sites * count);
+        seen->used = used + bytes; /* published last: readers never see half of one */
+    }
+    __sync_lock_release(&seen->busy);
+}
+
 /* Where a jump or call inside the code lands, if it says so itself (relative ones do). */
 static long branch_target(const uint8_t *p, const struct x86_insn *in, size_t at)
 {
@@ -551,6 +597,7 @@ static unsigned patch(uint8_t *start, size_t size)
             }
             while (ok && returns && total < 5 && q < size && is_filler(start + q, size - q, &length)) { total += length; q += length; }
             if (ok && total >= 5 && !lands_inside(targets, k, q) && (stub = make_stub(at, NULL, 0, at + 2, after, returns, start + q)) != NULL) {
+                note_site(at, start + q, 2, 0, after, returns);
                 jump_to(at, stub, start + q);
                 sites_jumped++; have = 0; k = q;
                 continue;
@@ -563,8 +610,8 @@ static unsigned patch(uint8_t *start, size_t size)
             while (n > 0 && before < 5 && have - n < 4) before += lengths[--n];
             if (before >= 5 && !lands_inside(targets, k - before, k) && (stub = make_stub(at - before, at - before, before, NULL, 0, 0, at + 2)) != NULL) trap_kept = 1;
         }
-        if (stub) { jump_to(at - before, stub, at); sites_jumped++; }
-        else sites_trapped++;
+        if (stub) { note_site(at, at + 2, 1, before, 0, 0); jump_to(at - before, stub, at); sites_jumped++; }
+        else { note_site(at, at + 2, 0, 0, 0, 0); sites_trapped++; }
         /* the call itself traps: for a jump straight to it, and when nothing could be moved */
         (void)trap_kept;
         if (!bits) bits = calloc(1, size / 8 + 1);
@@ -579,28 +626,76 @@ static unsigned patch(uint8_t *start, size_t size)
     }
     return sites;
 }
+/* Rewrite a piece of code from a list made earlier. Returns 0 if the code is not what the list
+ * was made from (then nothing was changed). */
+static int patch_from(uint8_t *memory, size_t size, const struct seen_site *sites, unsigned count)
+{
+    uint8_t *bits = NULL;
+    for (unsigned i = 0; i < count; i++) {
+        const struct seen_site *site = &sites[i];
+        if ((size_t)site->at + 2 > size || site->end > size || site->before > site->at || memory[site->at] != 0x0f || memory[site->at + 1] != 0x05) return 0;
+    }
+    region_remove(memory, size);
+    for (unsigned i = 0; i < count; i++) {
+        const struct seen_site *site = &sites[i];
+        uint8_t *at = memory + site->at, *stub = NULL;
+        if (site->kind == 2 && (stub = make_stub(at, NULL, 0, at + 2, site->after, site->returns, memory + site->end)) != NULL) {
+            jump_to(at, stub, memory + site->end);
+            sites_jumped++;
+            continue;
+        }
+        if (site->kind == 1 && (stub = make_stub(at - site->before, at - site->before, site->before, NULL, 0, 0, at + 2)) != NULL) jump_to(at - site->before, stub, at);
+        if (stub) sites_jumped++; else sites_trapped++;
+        if (!bits) bits = calloc(1, size / 8 + 1);
+        at[1] = 0x0b;
+        if (bits) bits[site->at >> 3] |= (uint8_t)(1u << (site->at & 7));
+    }
+    if (bits) {
+        if (nregions < (int)(sizeof regions / sizeof *regions)) regions[nregions++] = (struct region){memory, size, bits};
+        else free(bits);
+    }
+    return 1;
+}
 /* The same for a piece of a program or library file placed at `memory`: only its sections
  * of code are gone through, each from its own start. Other executable-looking parts (the
  * file's headers, tables of constants) are left alone. */
 static unsigned patch_file(uint8_t *memory, size_t size, int fd, uint64_t offset)
 {
     struct { uint8_t ident[16]; uint16_t type, machine; uint32_t version; uint64_t entry, phoff, shoff; uint32_t flags; uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx; } head;
-    struct section { uint32_t name, type; uint64_t flags, address, offset, size; uint32_t link, info; uint64_t align, entry_size; } *sections;
+    struct section { uint32_t name, type; uint64_t flags, address, offset, size; uint32_t link, info; uint64_t align, entry_size; } *sections = NULL;
+    static struct seen_site found[32768];
+    struct seen_file key;
+    struct stat st;
     unsigned sites = 0;
-    if (pread(fd, &head, sizeof head, 0) != sizeof head || memcmp(head.ident, "\177ELF\2\1", 6) != 0 || head.shentsize != sizeof *sections ||
-        !head.shnum || head.shnum > 1024 || !(sections = malloc(sizeof *sections * head.shnum)))
-        return patch(memory, size);
-    if (pread(fd, sections, sizeof *sections * head.shnum, (off_t)head.shoff) != (ssize_t)(sizeof *sections * head.shnum)) { free(sections); return patch(memory, size); }
-    for (unsigned i = 0; i < head.shnum; i++) {
-        struct section *section = &sections[i];
-        if (section->type != 1 || !(section->flags & 4) || !section->size) continue;
-        uint64_t from = section->offset > offset ? section->offset : offset;
-        uint64_t to = section->offset + section->size < offset + size ? section->offset + section->size : offset + size;
-        if (to > from) sites += patch(memory + (from - offset), to - from);
+    int keyed = seen && fstat(fd, &st) == 0;
+    if (keyed) {
+        memset(&key, 0, sizeof key);
+        key.device = (uint64_t)st.st_dev; key.number = (uint64_t)st.st_ino; key.size = (uint64_t)st.st_size; key.time = (uint64_t)st.st_mtim.tv_sec;
+        key.offset = offset; key.length = size;
+        const struct seen_file *known = seen_find(&key);
+        if (known && patch_from(memory, size, (const struct seen_site *)(known + 1), known->count)) return known->count;
+        noting = found; noted = 0; noting_room = sizeof found / sizeof *found; noting_base = memory;
     }
-    free(sections);
+    if (pread(fd, &head, sizeof head, 0) != sizeof head || memcmp(head.ident, "\177ELF\2\1", 6) != 0 || head.shentsize != sizeof *sections ||
+        !head.shnum || head.shnum > 1024 || !(sections = malloc(sizeof *sections * head.shnum)) ||
+        pread(fd, sections, sizeof *sections * head.shnum, (off_t)head.shoff) != (ssize_t)(sizeof *sections * head.shnum)) {
+        free(sections);
+        sites = patch(memory, size); /* no list of sections: the whole piece, from its start */
+    } else {
+        for (unsigned i = 0; i < head.shnum; i++) {
+            struct section *section = &sections[i];
+            if (section->type != 1 || !(section->flags & 4) || !section->size) continue;
+            uint64_t from = section->offset > offset ? section->offset : offset;
+            uint64_t to = section->offset + section->size < offset + size ? section->offset + section->size : offset + size;
+            if (to > from) sites += patch(memory + (from - offset), to - from);
+        }
+        free(sections);
+    }
+    if (keyed && noting) seen_keep(&key, found, noted);
+    noting = NULL;
     return sites;
 }
+
 static int was_syscall(const uint8_t *at)
 {
     for (int i = 0; i < nregions; i++) {
@@ -1369,6 +1464,7 @@ uint8_t exec_stack[256 * 1024] __attribute__((aligned(64), used));
 __attribute__((noreturn, used)) void exec_finish(void)
 {
     /* descriptors marked close-on-exec */
+    uint64_t t0 = cycles(), t1, t2, t3;
     for (int fd = 3; fd < 1024 && fd <= fd_high + 64; fd++) {
         if (fd == terminal_fd || fd == dead_fd || fd == plan.fd || fd == plan.loader_fd) continue;
         int flags = fcntl(fd, F_GETFD);
@@ -1387,9 +1483,11 @@ __attribute__((noreturn, used)) void exec_finish(void)
     else heap = mmap(NULL, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     heap_used = 0;
     if (heap == MAP_FAILED) { say("lxrun: not enough memory\n"); _exit(127); }
+    t1 = cycles();
     long placed = image_place(plan.fd, &plan.program);
     if (!placed && plan.loader_fd >= 0) placed = image_place(plan.loader_fd, &plan.loader);
     if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d)\n", plan.path, placed, errno); terminal_end(); _exit(127); }
+    t2 = cycles();
     close(plan.fd);
     if (plan.loader_fd >= 0) close(plan.loader_fd);
     strcpy(exe_path, plan.path);
@@ -1401,7 +1499,9 @@ __attribute__((noreturn, used)) void exec_finish(void)
         if (a[0] == 7) a[1] = plan.loader_fd >= 0 ? plan.loader.bias : 0;
     }
     if (plan.loader_fd >= 0) entry = plan.loader.head.entry + plan.loader.bias;
-    if (trace > 1) say("[lxrun: starting %s; system calls: %lu by jump, %lu by trap]\n", plan.path, sites_jumped, sites_trapped);
+    t3 = cycles();
+    if (trace > 1) say("[lxrun: starting %s; system calls: %lu by jump, %lu by trap; million cycles: %llu to clear the old program, %llu to load and go through the new one, %llu after]\n", plan.path,
+                       sites_jumped, sites_trapped, (unsigned long long)(t1 - t0) / 1000000, (unsigned long long)(t2 - t1) / 1000000, (unsigned long long)(t3 - t2) / 1000000);
     guest_fs = host_fs;
     __asm__ volatile("mov %0, %%rsp\n xor %%edx, %%edx\n xor %%ebp, %%ebp\n jmp *%1" : : "r"(plan.sp), "r"(entry) : "rdx", "memory");
     __builtin_unreachable();
@@ -1599,6 +1699,16 @@ static long lx_socketcall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d
         if (m->name) address_out(address, h.msg_namelen, m->name, &m->name_size);
         m->control_size = 0; m->flags = 0;
         return got; }
+    case 307: case 299: { /* sendmmsg, recvmmsg: several messages in one call (a name lookup asks for both address kinds this way) */
+        struct { struct lx_msghdr header; uint32_t length, pad; } *messages = (void *)b;
+        unsigned count = (unsigned)c > 64 ? 64 : (unsigned)c, done = 0;
+        for (; done < count; done++) {
+            long one = lx_socketcall(n == 307 ? 46 : 47, a, (uint64_t)&messages[done].header, d & ~0x10000ull, 0, 0, 0);
+            if (one < 0) return done ? (long)done : one;
+            messages[done].length = (uint32_t)one;
+            if (n == 299 && (d & 0x10000)) d |= 0x40; /* MSG_WAITFORONE: the rest only if already there */
+        }
+        return (long)done; }
     case 48: return result(shutdown((int)a, (int)b));
     case 51: if (getsockname((int)a, (void *)address, &size) != 0) return -lx_errno(errno); address_out(address, size, (void *)b, (uint32_t *)c); return 0;
     case 52: if (getpeername((int)a, (void *)address, &size) != 0) return -lx_errno(errno); address_out(address, size, (void *)b, (uint32_t *)c); return 0;
@@ -1778,7 +1888,17 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         uint64_t start = (uint64_t)heap, top = start + heap_used;
         if (a >= start && a <= start + HEAP_SIZE) { heap_used = a - start; top = a; }
         return (long)top; }
-    case 25: return -12; /* mremap: the C library then copies */
+    case 25: { /* mremap(old, old size, new size, flags): shrink in place; grow by moving, if allowed */
+        uint64_t old_room = page_up(b), new_room = page_up(c);
+        if ((a & 0xfff) || !c || pool_of(a)) return -22;
+        if (new_room <= old_room) { if (new_room < old_room) lx_munmap(a + new_room, old_room - new_room); return (long)a; }
+        if (!(d & 1)) return -12; /* not MREMAP_MAYMOVE */
+        uint8_t *moved = mmap(NULL, new_room, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+        if (moved == MAP_FAILED) return -12;
+        memcpy(moved, (void *)a, b);
+        span_add((uint64_t)moved, new_room);
+        lx_munmap(a, old_room);
+        return (long)moved; }
     case 28: case 26: case 27: return 0; /* madvise, msync, mincore */
     case 13: return lx_sigaction((int)a, (void *)b, (void *)c);
     case 14: { uint64_t now = blocked; /* rt_sigprocmask */
@@ -1825,7 +1945,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 39: return getpid();
     case 110: return getppid();
     case 40: return -22; /* sendfile: the caller then reads and writes */
-    case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: case 288:
+    case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55: case 288: case 299: case 307:
         return lx_socketcall(n, a, b, c, d, e, f);
     case 60: case 231: lx_exit((int)a); return 0;
     case 61: { int status = 0; /* wait4 */

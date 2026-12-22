@@ -229,7 +229,8 @@ static inline int tar_walk(const uint8_t *tar, size_t size, int (*each)(const st
 {
     static char path[4200], link[4200], long_path[4200], long_link[4200];
     long_path[0] = long_link[0] = 0;
-    for (size_t at = 0; at + 512 <= size;) {
+    for (size_t at = 0;;) {
+        if (at + 512 > size) return at == size && size ? 0 : -1; /* cut off before its end marker, unless it ends on an entry */
         const uint8_t *head = tar + at;
         int empty = 1;
         for (int i = 0; i < 512 && empty; i++) empty = head[i] == 0;
