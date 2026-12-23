@@ -1037,7 +1037,7 @@ static long lx_getdents64(int fd, uint8_t *out, size_t capacity)
 /* Kept in memory they all share, for /proc: the PS5 knows each of them only as "lxrun". A
  * process fills its own place in when it is made and when it becomes another program, and
  * gives it back when it ends; one that was killed is noticed when somebody looks. */
-struct process { volatile int pid; int parent, terminal, threads; uint64_t started; char name[16], exe[256], command[512]; int command_size; };
+struct process { volatile int pid; int parent, terminal, threads; uint64_t started; char name[16], exe[256], command[512]; int command_size; volatile int ended; };
 #define PROCESSES 256
 static int my_terminal;       /* this process's controlling terminal, or -1 */
 static struct process *processes, *process;
@@ -1074,8 +1074,20 @@ static void process_forked(int parent) /* in the new one */
     if (from) { memcpy(process->name, from->name, sizeof process->name); memcpy(process->exe, from->exe, sizeof process->exe);
         memcpy(process->command, from->command, sizeof process->command); process->command_size = from->command_size; }
     else { process->name[0] = process->exe[0] = 0; process->command_size = 0; }
-    process->parent = parent; process->terminal = my_terminal; process->threads = 1; process->started = hundredths();
+    process->ended = 0; process->parent = parent; process->terminal = my_terminal; process->threads = 1; process->started = hundredths();
 }
+/* A process that was replaced by one of its threads has the others suspended for good (see
+ * threads_stop), and the PS5 does not let such a process end by itself: its exit never comes
+ * back from the kernel. Being killed works. So it leaves its real status (as Linux's wait
+ * gives it, plus a mark) in its place in the table, and kills itself; lx_wait hands that on. */
+#define ENDED 0x1000000
+static int threads_suspended;
+__attribute__((noreturn)) static void process_end(int status)
+{
+    if (process) process->ended = status | ENDED;
+    for (;;) sys3(37, getpid(), SIGKILL, 0);
+}
+__attribute__((noreturn)) static void leave_process(int code) { if (threads_suspended) process_end((code & 0xff) << 8); _exit(code); }
 static void process_named(const char *path, const uint64_t *strings, int count) /* it is now this program, with these arguments */
 {
     if (!process) return;
@@ -1562,10 +1574,12 @@ static void collect(int now)
  * and the waits a program idles in (epoll, poll, sleep) watch it and answer "interrupted". */
 static int signal_queue = -1, signal_queue_of;
 static uint32_t signal_queue_has;
+static int signal_children; /* also note when a child ends, whether or not the program handles that (see lx_wait) */
 struct kevent11 { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata; };
 static int signal_wake(void)
 {
-    if (!collected_signals || !caught_bsd) return -1;
+    if (!collected_signals || !(caught_bsd | (signal_children ? 1u << (SIGCHLD - 1) : 0))) return -1;
+    uint32_t wanted = caught_bsd | (signal_children ? 1u << (SIGCHLD - 1) : 0);
     if (signal_queue < 0 || signal_queue_of != my_pid) {
         long made = sys3(362, 0, 0, 0);
         if (made < 0) return -1;
@@ -1577,11 +1591,11 @@ static int signal_wake(void)
     }
     for (int bsd = 1; bsd < 32; bsd++) {
         uint32_t bit = 1u << (bsd - 1);
-        if (!((caught_bsd ^ signal_queue_has) & bit)) continue;
-        struct kevent11 change = {(uint64_t)bsd, -6, caught_bsd & bit ? 0x0001 : 0x0002, 0, 0, 0}; /* EVFILT_SIGNAL: add or delete */
+        if (!((wanted ^ signal_queue_has) & bit)) continue;
+        struct kevent11 change = {(uint64_t)bsd, -6, wanted & bit ? 0x0001 : 0x0002, 0, 0, 0}; /* EVFILT_SIGNAL: add or delete */
         sys6(363, signal_queue, (long)&change, 1, 0, 0, 0);
     }
-    signal_queue_has = caught_bsd;
+    signal_queue_has = wanted;
     return signal_queue;
 }
 static int signal_woke(void) /* take what it has to say; whether it had anything */
@@ -1615,13 +1629,14 @@ static void host_action(int bsd, void *handler)
 /* Signals that reach the first process from PS5Term (Ctrl+C is a SIGINT to it alone) are
  * passed to the terminal's foreground group, as a terminal would. */
 static int forwarded(int bsd) { return bsd == SIGINT || bsd == SIGTERM || bsd == SIGHUP || bsd == SIGQUIT; }
+static int ignored_unless_handled(int bsd) { return bsd == SIGCHLD || bsd == SIGURG || bsd == SIGWINCH || bsd == SIGCONT || bsd == SIGIO || bsd == SIGTSTP || bsd == SIGTTIN || bsd == SIGTTOU; } /* or stops, which works */
 static void sync_action(int lx)
 {
     int bsd = lx < 32 ? to_bsd[lx] : 0;
     if (!bsd || ours(bsd) || bsd == SIGKILL || bsd == SIGSTOP) return;
     uint64_t handler = actions[lx].handler;
     if (collected_signals) {
-        if (handler > 1 || (!handler && (signals_read >> (lx - 1) & 1))) { caught_bsd |= 1u << (bsd - 1); host_action(bsd, (void *)held_signal); }
+        if (handler > 1 || (!handler && ((signals_read >> (lx - 1) & 1) || (threads_suspended && !ignored_unless_handled(bsd))))) { caught_bsd |= 1u << (bsd - 1); host_action(bsd, (void *)held_signal); }
         else { caught_bsd &= ~(1u << (bsd - 1)); host_action(bsd, (void *)(uintptr_t)handler); }
         set_blocked(blocked);
         return;
@@ -1636,6 +1651,7 @@ static void default_action(int bsd)
     if (bsd == SIGCHLD || bsd == SIGURG || bsd == SIGWINCH || bsd == SIGCONT || bsd == SIGIO) return;
     if (bsd != SIGTSTP && bsd != SIGTTIN && bsd != SIGTTOU && bsd != SIGSTOP) slaves_leave(); /* about to end */
     terminal_end();
+    if (threads_suspended && bsd != SIGTSTP && bsd != SIGTTIN && bsd != SIGTTOU && bsd != SIGSTOP) process_end(bsd < 32 && to_linux[bsd] ? to_linux[bsd] : bsd);
     host_action(bsd, NULL);
     uint32_t none[4] = {0, 0, 0, 0};
     sys3(340, 3, none, 0);
@@ -1870,11 +1886,11 @@ static void on_fault(int sig, void *info, uint64_t *context)
         return;
     }
     static volatile int reporting; /* a fault while reading the crashed program's memory for the report: no second report */
-    if (__sync_lock_test_and_set(&reporting, 1)) { terminal_end(); _exit(128 + sig); }
+    if (__sync_lock_test_and_set(&reporting, 1)) { terminal_end(); leave_process(128 + sig); }
     crash_report(sig, lx, context, address);
     slaves_leave();
     terminal_end();
-    _exit(128 + sig);
+    leave_process(128 + sig);
 }
 
 static long lx_sigaction(int lx, const struct lx_action *new_action, struct lx_action *old_action)
@@ -2022,14 +2038,14 @@ __attribute__((noreturn, used)) void exec_finish(void)
     if (heap) mmap(heap, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
     else heap = mmap(NULL, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     heap_used = 0;
-    if (heap == MAP_FAILED) { say("lxrun: not enough memory\n"); _exit(127); }
+    if (heap == MAP_FAILED) { say("lxrun: not enough memory\n"); leave_process(127); }
     t1 = cycles();
     placing = plan.path;
     long placed = image_place(plan.fd, &plan.program);
     placing = "(the program's loader)";
     if (!placed && plan.loader_fd >= 0) placed = image_place(plan.loader_fd, &plan.loader);
     placing = NULL;
-    if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d). If its code is larger than the %zu MB kept for code, start lxrun with -m MB\n", plan.path, placed, errno, pool_limit); terminal_end(); _exit(127); }
+    if (placed) { say("lxrun: %s: cannot be placed in memory (%ld, PS5 error %d). If its code is larger than the %zu MB kept for code, start lxrun with -m MB\n", plan.path, placed, errno, pool_limit); terminal_end(); leave_process(127); }
     t2 = cycles();
     close(plan.fd);
     if (plan.loader_fd >= 0) close(plan.loader_fd);
@@ -2071,6 +2087,8 @@ static int threads_stop(void)
     }
     memset(thread_ids, 0, sizeof thread_ids);
     thread_count = 1;
+    threads_suspended = 1;
+    for (int lx = 1; lx < 32; lx++) sync_action(lx); /* from now on no signal may end this process by itself */
     me()->tid = my_pid;
     return 1;
 }
@@ -2180,7 +2198,7 @@ static long lx_exec(const char *path, char *const *argv, char *const *envp)
     uint64_t aux[][2] = {{3, 0}, {4, sizeof(struct elf_segment)}, {5, 0}, {6, 4096}, {7, 0}, {8, 0}, {9, 0}, {11, 0}, {12, 0}, {13, 0}, {14, 0},
                          {15, platform}, {16, 0x178bfbff}, {17, 100}, {23, 0}, {25, (uint64_t)random_bytes}, {31, execfn}, {0, 0}};
     for (unsigned i = 0; i < sizeof aux / sizeof *aux; i++) { *p++ = aux[i][0]; *p++ = aux[i][1]; }
-    if (thread_count > 1 && !threads_stop()) { munmap(stack, STACK_SIZE); close(plan.fd); if (plan.loader_fd >= 0) close(plan.loader_fd); return -11; }
+    if (thread_count > 1 && (is_top || !process || !threads_stop())) { munmap(stack, STACK_SIZE); close(plan.fd); if (plan.loader_fd >= 0) close(plan.loader_fd); return -11; }
     process_named(seen, sp + 1, at);
     if (process) process->threads = 1;
     plan.stack = stack; plan.sp = sp;
@@ -2532,6 +2550,30 @@ static long wait_status(int status)
     int sig = status & 0x7f;
     return (status & ~0x7f) | (sig < 32 && to_linux[sig] ? to_linux[sig] : sig);
 }
+/* Waiting for a child. In a forked process a signal would not end the wait (they are held
+ * back: see signal_wake), and a shell or a server waiting for its child would not notice
+ * Ctrl+C. So there it asks without waiting, and waits on the signal queue in between, which
+ * also notes a child's end. */
+static long wait_ended(long pid, int *status) /* the status the process left, if it had to be killed to end */
+{
+    struct process *p = pid > 0 ? process_find((int)pid) : NULL;
+    if (p && (p->ended & ENDED) && (*status & 0x7f) == SIGKILL) { *status = p->ended & 0xffff; p->ended = 0; p->pid = 0; return pid | 1l << 32; } /* already Linux's numbers */
+    return pid;
+}
+static long lx_wait(int pid, int *status, int options)
+{
+    if (!collected_signals || !caught_bsd || (options & WNOHANG)) return wait_ended(sys6(7, pid, (long)status, options, 0, 0, 0), status);
+    signal_children = 1;
+    for (;;) {
+        struct kevent11 got[8];
+        struct timespec nap = {1, 0}; /* and once a second in any case: another thread may have taken what the queue had to say */
+        if (signal_wake() < 0) return wait_ended(sys6(7, pid, (long)status, options, 0, 0, 0), status);
+        long found = sys6(7, pid, (long)status, options | WNOHANG, 0, 0, 0);
+        if (found) return wait_ended(found, status);
+        if (signal_ready()) return -EINTR;
+        sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&nap);
+    }
+}
 static long lx_fcntl(int fd, int command, uint64_t argument)
 {
     if (fd >= 0 && fd < 8 && fd_gone[fd]) return -9;
@@ -2570,6 +2612,7 @@ static void lx_exit(int code)
         write(exit_log, line, (size_t)size);
     }
     slaves_leave();
+    if (threads_suspended) process_end((code & 0xff) << 8);
     if (process) process->pid = 0;
     terminal_end();
     set_fs(host_fs);
@@ -3324,10 +3367,20 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
             if (ts.tv_nsec < 0) { ts.tv_nsec += 1000000000; ts.tv_sec--; }
             if (ts.tv_sec < 0) return 0;
         }
-        if (signal_wake() >= 0) { /* a sleep that a signal can end */
+        if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec > 999999999) return -22;
+        uint64_t until = now_ns(0) + (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+        while (signal_wake() >= 0) { /* a sleep that a signal can end; one the program does not handle, or a child's end, does not */
             struct kevent11 got[8];
-            long woke = sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&ts);
-            return woke > 0 || woke == -EINTR ? -4 : 0;
+            uint64_t now = now_ns(0);
+            if (signal_ready()) {
+                int64_t *left = (int64_t *)(n == 35 ? b : n == 230 && !(b & 1) ? d : 0);
+                uint64_t rest = until > now ? until - now : 0;
+                if (left) { left[0] = (int64_t)(rest / 1000000000); left[1] = (int64_t)(rest % 1000000000); }
+                return -4;
+            }
+            if (now >= until) return 0;
+            ts.tv_sec = (time_t)((until - now) / 1000000000); ts.tv_nsec = (long)((until - now) % 1000000000);
+            sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&ts);
         }
         return result(nanosleep(&ts, NULL)); }
     case 37: { struct itimerval timer = {{0, 0}, {(time_t)a, 0}}, before; setitimer(ITIMER_REAL, &timer, &before); return before.it_value.tv_sec; }
@@ -3343,9 +3396,11 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
     case 231: lx_exit((int)a); return 0;
     case 61: { int status = 0; /* wait4 */
         int options = ((int)c & 3) | ((int)c & 8 ? WCONTINUED : 0);
-        long pid = sys6(7, (long)(int)a, (long)&status, options, 0, 0, 0);
+        long pid = lx_wait((int)a, &status, options);
         if (pid < 0) return raw(pid);
-        if (pid > 0 && b) *(int *)b = (int)wait_status(status);
+        int as_linux = (pid >> 32) != 0;
+        pid &= 0xffffffff;
+        if (pid > 0 && b) *(int *)b = as_linux ? status : (int)wait_status(status);
         if (d) memset((void *)d, 0, 144);
         return pid; }
     case 62: { int sig = (int)b; if (sig < 0 || sig > 64) return -22; if (sig >= 32 || (sig && !to_bsd[sig])) return 0;
@@ -3569,6 +3624,7 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
         collected_signals = 1; caught_bsd = 0;
+        if (threads_suspended) { threads_suspended = 0; for (int n = 1; n < 32; n++) sync_action(n); } /* those threads are not in this process */
         for (int n = 1; n < 32; n++) if (to_bsd[n] && (actions[n].handler > 1 || forwarded(to_bsd[n]))) sync_action(n);
         set_blocked(blocked);
         if (stack) context[R_RSP] = stack;
@@ -3650,7 +3706,7 @@ static void on_trap(int sig, void *info, uint64_t *context)
     uint8_t *at = (uint8_t *)context[R_RIP];
     if (!was_syscall(at)) {
         say("[lxrun: %s: illegal instruction at %p: %02x %02x %02x %02x %02x %02x]\n", exe_path, (void *)at, at[0], at[1], at[2], at[3], at[4], at[5]);
-        terminal_end(); fflush(NULL); _exit(132);
+        terminal_end(); fflush(NULL); leave_process(132);
     }
     guest_fs = live;
     if (fp_offset >= 0) memcpy(fpu_state, (uint8_t *)context + fp_offset, 512);

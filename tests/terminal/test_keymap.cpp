@@ -34,6 +34,7 @@ int main()
     assert(press(67, shift).key == Key::menu);
     assert(press(101).key == Key::menu);
     assert(press(16, ctrl | shift).key == Key::saved_commands); // Ctrl+Shift+M
+    assert(press(19, ctrl | shift).key == Key::tools);          // Ctrl+Shift+P
     auto f10 = press(67);
     assert(f10.key == Key::function && f10.ch == 10);
     // F-keys keep their modifiers for programs: number | modifiers << 4.

@@ -23,12 +23,14 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Grow persistent storage to 1, 2 or 4 GiB | Linux environments: focus Grow to, Enter (Linux stopped) | Grow to button | Focus Grow to, Cross (Linux stopped) |
 | Delete the Linux disk or its backup (frees PS5 space; do it before uninstalling) | Linux environments: focus Delete, Enter twice | Delete button, twice | Focus Delete, Cross twice |
 | Run a PS5 program in the tab ([PS5_PROGRAMS.md](PS5_PROGRAMS.md)) | `run PATH [ARGS]` in the built-in shell; Ctrl+C interrupts | Interrupt button | L2+Circle interrupts |
+| Tools: start Linux, the browser terminal, sharing, the title list and more without typing | Ctrl+Shift+P; Up/Down, Enter or 1-9, Esc closes | Tools button, or right-click → Tools; click a row, right-click closes | L3 → Tools; D-pad, Cross starts, Circle closes |
 | Linux programs on the PS5's own CPU, experimental ([README](../tooling/native-linux/README.md)) | `lx --install` (Alpine; also `ubuntu`, `debian`, `fedora`), then `lx`, `lx COMMAND` or `lx --in NAME` in the built-in shell | As for `run` | As for `run` |
 | Bash on the PS5's own CPU | `bash` in the built-in shell (needs `lx --install`; fetched on first use) | As for `run` | As for `run` |
 | A terminal in a web browser | `web [PORT]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
-| A folder as a network drive (WebDAV; tried from a Mac) | `share [FOLDER]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
+| A folder as a network drive (WebDAV; tried with `curl` from a Mac) | `share [FOLDER]`: shows the address and a password made for that start; Ctrl+C stops it | As for `run` | As for `run` |
 | Mosh (a connection that survives Wi-Fi drops) | `mosh [PORT]`: shows the command to type on your computer | As for `run` | As for `run` |
 | Tailscale (sign the console in to your Tailscale network; reaching it that way is not tried yet) | `tailscale up` to sign in, `tailscale status`, any `tailscale` command, `tailscale stop` | As for `run` | As for `run` |
+| List the Linux systems with their sizes; delete one (asks first) | `lx --list`, `lx --remove NAME` | Tools → Linux systems; as for `run` | Tools → Linux systems; as for `run` |
 | Copy a Linux system to a file and back (needs Alpine installed) | `lx --export NAME FILE.tar.gz`, `lx --import NAME FILE.tar.gz`, then `lx --in NAME` | As for `run` | As for `run` |
 | List every installed title; start a PS5 title ([PS5_TOOLS.md](PS5_TOOLS.md)) | `games --all`, `launch TITLEID` | As for `run` | As for `run` |
 | Text size | Settings: focus Text, Enter | Text size button | Focus Text, Cross |
@@ -41,7 +43,7 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Actions menu (Select all, Clear, tabs, split, find) | Shift+F10 or Menu key; arrows, Enter; unavailable items are skipped | Right-click (outside the output in programs that use the mouse) | L3, D-pad, Cross |
 | New / Close tab | Ctrl+Shift+T / Ctrl+Shift+W | New tab / Close buttons | L3 → New tab / Close tab |
 | Split / unsplit | Ctrl+Shift+E | Split / Unsplit button | L3 → Split / unsplit |
-| Focus other pane | Ctrl+Shift+O | Focus other button, or click its output | L3 → Focus other pane |
+| Focus other pane | Ctrl+Shift+O | Click its output, or right-click → Focus other pane | L3 → Focus other pane |
 | Resize split panes | Ctrl+Shift+Left / Right | Drag the divider between panes | L3 → Divider left / Divider right |
 | Switch tabs | Ctrl+Shift+1-4, or Ctrl+Page Up / Down (programs get these with one tab) | Click a tab | L3 → Previous tab / Next tab |
 | Find text in retained output | Ctrl+Shift+F; type query; Enter/Down next, Up previous, F5 refresh, Esc close | Right-click → Find text; Previous/Next/Refresh/Close buttons | L3 → Find text; Triangle types; L1/R1 cycle; Circle closes |

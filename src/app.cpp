@@ -3237,9 +3237,10 @@ bool App::new_tab(bool console) noexcept
     {
         if (tabs_[i])
             continue;
-        auto *peer = !console && active_connection().environment() == Connection::Environment::linux_guest
-                         ? &connection_.guest_agent()
-                         : nullptr;
+        auto *peer =
+            !console && active_connection().environment() == Connection::Environment::linux_guest
+                ? &connection_.guest_agent()
+                : nullptr;
         if (peer && !peer->alive())
         {
             tab_notice_ = trc("Linux is starting or stopped; retry New tab when ready");
@@ -3350,7 +3351,8 @@ void App::move_menu_focus(int direction) noexcept
 bool App::program_owns_function_keys() const noexcept
 {
     return !settings_open_ && !menu_open_ && !search_open_ && !output_selection_ &&
-           !commands_open_ && !tools_open_ && active_connection().native() && active_connection().connected();
+           !commands_open_ && !tools_open_ && active_connection().native() &&
+           active_connection().connected();
 }
 unsigned App::open_tabs() const noexcept
 {

@@ -1,4 +1,4 @@
-# Handoff
+# Handoff (history)
 
 For the current state, read `README.md`, `docs/FEATURES.md`, `docs/SUBSYSTEM.md` and
 `docs/DEVELOPMENT_LOOP.md`. The rolling work checkpoint is `.local/dev/CHECKPOINT.md`,

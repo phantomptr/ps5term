@@ -14,6 +14,8 @@ In PS5Term's own shell (the `1 console` tab) the `lx` command does the wiring:
 /data$ lx --install ubuntu   Ubuntu Base 24.04 (about 30 MB)
 /data$ lx --install debian   Debian 13 (about 30 MB; fetched with Alpine's tools, so Alpine first)
 /data$ lx --install fedora   Fedora 43 (about 66 MB; also needs Alpine first)
+/data$ lx --list             what is installed, and its size
+/data$ lx --remove ubuntu    delete that system (asks first)
 /data$ lx --in ubuntu        that system's shell; lx --in ubuntu apt-get update for one command
 ```
 
@@ -99,6 +101,8 @@ Servers and terminals, from a Mac on the same network:
 - Tailscale: its service (in the mode that needs no network driver), `tailscale up` as far
   as the sign-in link, and its network check. Signing in, and reaching the console through
   Tailscale, were not tried.
+- `ps`, `top`, `free`, `pgrep` and `pkill`; `select`, `signalfd`, waiting for a child and
+  `exec` from a thread, each with signals arriving meanwhile (a Python test).
 - A C program compiled on the console with `gcc`, crashing on purpose: the report named the
   right function offsets for the crash and its three callers.
 
@@ -111,26 +115,27 @@ Not tried: anything graphical or running for hours; other firmware; other consol
   one budget, used or not: with 1024 MB a package manager with a dozen helpers ran out of
   memory, with 512 MB it did not. A program with more code than the amount kept is refused
   with a message that names `-m`.
-- **A program with several threads cannot replace itself** with another program (`exec`)
-  from a thread; starting another program the usual way (fork, then exec) works.
+- **A program replaced by one of its threads** (`exec` from a thread) works in every program but
+  the first one `lxrun` starts. Its other threads stay suspended until the process ends.
 - **Signals in programs started by other programs** arrive when the program next makes a
   system call, not at once: a program in a tight loop with its own Ctrl+C handler notices
-  late (one without a handler ends at once, as usual). A program waiting in `epoll`, `poll`
-  or a sleep is woken for them; one waiting in a plain read on a pipe or socket, or in
-  `select`, is not, and notices when that wait ends.
+  late (one without a handler ends at once, as usual). A program waiting in `epoll`, `poll`, `select`, a sleep
+  or for a child is woken for them; one waiting in a plain read on a pipe or socket is not,
+  and notices when that wait ends.
 - **Links.** The PS5's `/data` has neither symbolic nor hard links. Under a root folder a
   symbolic link is kept as a small file and shown to programs as a link; a hard link becomes
   a copy. Looked at from outside (PS5Term's own shell, FTP), a link is a small file holding
   its target.
 - **Owners and permissions.** Programs believe they are root; files really belong to the
   PS5 user the program runs as, and owner changes are accepted but not kept.
-- **`/proc` and `/sys`** are empty, so `ps`, `top` and anything reading them show nothing.
-  (The few `/proc/self` links a C library needs are answered.)
+- **`/proc` holds the basics**: the processes started from the same `lx` (so `ps`, `top`,
+  `pgrep` and `pkill` work on those), memory, uptime and a few more files. Total memory, free
+  memory and load are fixed figures, and one CPU is shown. No `maps`, `environ` or `net`.
+  `/sys` is empty.
 - **Pseudo-terminals are the runner's own** (the PS5 has none): `/dev/ptmx` and `/dev/pts/N`
   work for the program that opens the master and the programs it starts, which is how
   `ttyd`, `mosh-server`, `tmux`, `script` and Python's `pty` use them. Another program cannot
-  open `/dev/pts/N` by name. Signals are not offered as a descriptor (`signalfd`), so
-  util-linux `script` does not run.
+  open `/dev/pts/N` by name.
 - **The network as Linux describes it** is a loopback and one interface, `eth0`, with the
   console's address; changes are not announced. An epoll descriptor is not handed down to a
   forked process.

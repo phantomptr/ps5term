@@ -152,7 +152,7 @@ int main()
         assert(!connection.interrupt());
         assert(connection.submit("help"));
         connection.tick(model, 3);
-        assert(contains(model, "Built-in commands:"));
+        assert(contains(model, "Everyday:"));
 
         connection.reconnect();
         connection.tick(model, 4);

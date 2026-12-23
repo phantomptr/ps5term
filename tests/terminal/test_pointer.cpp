@@ -85,12 +85,12 @@ int main()
     // Menu: kept on screen, items 44 px tall.
     auto menu = menu_rect(1900, 1070);
     assert(menu.x + menu.w <= screen_width && menu.y + menu.h <= screen_height);
-    menu = menu_rect(500, 400);
-    assert(menu_item(menu, 510, 410) == MenuItem::copy);
-    assert(menu_item(menu, 510, 404 + 44 + 1) == MenuItem::paste);
-    assert(menu_item(menu, 510, 404 + 44 * 3 + 2) == MenuItem::clear);
-    assert(menu_item(menu, 499, 410) == MenuItem::none &&
-           menu_item(menu, 510, 401) == MenuItem::none);
+    menu = menu_rect(500, 200);
+    assert(menu_item(menu, 510, 210) == MenuItem::tools);
+    assert(menu_item(menu, 510, 204 + 44 * 2 + 1) == MenuItem::paste);
+    assert(menu_item(menu, 510, 204 + 44 * 4 + 2) == MenuItem::clear);
+    assert(menu_item(menu, 499, 210) == MenuItem::none &&
+           menu_item(menu, 510, 201) == MenuItem::none);
 
     // Wheel: 3 lines or a 12-line page per notch, within [0, max].
     assert(wheel_scroll(0, 1, false, 100) == 3 && wheel_scroll(0, 2, true, 100) == 24);

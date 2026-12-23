@@ -1,5 +1,6 @@
 // PS5Term - GPL-3.0-or-later.
 #include "builtin_shell.hpp"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <iterator>
@@ -125,7 +126,15 @@ int main()
         assert(run(a, "lx --in work").find("no Linux runner") != std::string::npos);
         assert(run(a, "web 7681").find("no Linux runner") != std::string::npos);
         assert(run(a, "share folder").find("no Linux runner") != std::string::npos);
-        assert(run(a, "help").find("share [FOLDER]") != std::string::npos);
+        assert(run(a, "help network").find("share [FOLDER]") != std::string::npos);
+        // Removing a system: asked for twice, only by a system's name, never a path.
+        for (const char *command :
+             {"lx --list x", "lx --remove", "lx --remove ../x", "lx --remove a/b",
+              "lx --remove work yes", "lx --remove work --yes more", "lx --remove -a"})
+            assert(run(a, command).find("usage") != std::string::npos && a.exit_status() == 2);
+        assert(run(a, "lx --list").find("no Linux runner") != std::string::npos);
+        assert(run(a, "lx --remove work --yes").find("no system of that name") !=
+               std::string::npos);
         // linux-port: the owner's list of ports opened into Linux.
         fs::create_directories(directory / "ps5/data/ps5term");
         assert(run(a, "linux-port").find("No ports are open") != std::string::npos);
@@ -183,7 +192,17 @@ int main()
     assert(drain(a).size() < large.size());
     assert(!a.interrupt());
     assert(run(a, "id").find("uid=") != std::string::npos);
-    assert(run(a, "help").find("cmd1 | cmd2") != std::string::npos);
+    assert(run(a, "help shell").find("cmd1 | cmd2") != std::string::npos);
+    // The first page is short enough for one screen, and every topic it names is there.
+    const auto page = run(a, "help");
+    assert(std::count(page.begin(), page.end(), '\n') < 14);
+    for (const char *topic : {"files", "text", "system", "ps5", "linux", "network", "shell"})
+    {
+        assert(page.find(topic) != std::string::npos);
+        const auto text = run(a, std::string("help ") + topic);
+        assert(a.exit_status() == 0 && std::count(text.begin(), text.end(), '\n') >= 2);
+    }
+    assert(run(a, "help nothing").find("Topics:") != std::string::npos && a.exit_status() == 1);
     // Pending cancellation must not execute the command; queued output must
     // drain before another submission is accepted.
     assert(a.submit("cd child"));

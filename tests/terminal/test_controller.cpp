@@ -563,10 +563,11 @@ struct AppTest
         app.feed("keyboard menu");
         app.key(Key::menu);
         assert(app.menu_open_);
-        // Copy and Paste cannot run yet, so focus starts on Select all and skips them.
-        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_all));
+        // Focus starts on Tools; Copy and Paste cannot run yet, so they are skipped.
+        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::tools));
         app.key(Key::up);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::saved_commands));
+        app.key(Key::down);
         app.key(Key::down);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_all));
         app.key(Key::enter);
@@ -851,7 +852,7 @@ struct AppTest
         click(app, x1, y1, now, 2);
         assert(app.menu_open_);
         auto copy = app.menu_;
-        click(app, copy.x + 20, copy.y + 10, now);
+        click(app, copy.x + 20, copy.y + 4 + 44 + 10, now);
         assert(!app.menu_open_ && app.clipboard_.text() == "beta\nsecond");
         click(app, 900, 500, now, 4);
         assert(app.editor_.text() == "beta second");
@@ -875,7 +876,7 @@ struct AppTest
         app.key(Key::paste);
         assert(app.editor_.text() == "betasecond line second");
         click(app, 600, 400, now, 2);
-        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 2 + 10, now); // Select all
+        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 3 + 10, now); // Select all
         app.key(Key::copy);
         assert(app.clipboard_.text().substr(0, 28) == "alpha beta\nsecond line\nthird");
         // Circle closes the menu without clearing the editor.
@@ -883,7 +884,7 @@ struct AppTest
         app.controller(0x2000, 0x2000);
         assert(!app.menu_open_ && !app.editor_.text().empty());
         click(app, 600, 400, now, 2);
-        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 3 + 10, now); // Clear
+        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 4 + 10, now); // Clear
         assert(!app.selection_.active());
         // Wheel scrolls output 3 lines a notch, a page with Shift.
         for (int i = 0; i < 100; ++i)

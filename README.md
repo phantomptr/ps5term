@@ -41,18 +41,22 @@
   in Settings, or just connect over SSH. Files in `/mnt/data` persist (16 MiB at first;
   grow it to 1, 2 or 4 GiB), and `/mnt/ps5` shows the PS5's `/data` (or everything the
   app can see, if you choose that in Settings).
+- **Tools, without typing**: L3 → Tools on a controller, Ctrl+Shift+P on a keyboard, or the
+  Tools button starts Linux, the browser terminal, folder sharing, the title list and more.
+  Each row shows its command, so next time you can type it.
 - **PS5 programs in a tab**: `run /data/homebrew/bin/tool` starts a PS5 ELF program (ncurses
   menus included) in the built-in shell's tab, through your ELF loader on port 9021. See
   [docs/PS5_PROGRAMS.md](docs/PS5_PROGRAMS.md).
 - **Linux programs on the PS5's own CPU (experimental)**: `lx --install` fetches Alpine Linux
   for x86-64, `lx` opens its shell and `lx apk add python3` runs one command; `lx --install
-  ubuntu`, `debian` or `fedora` adds those, opened with `lx --in ubuntu`. No emulator is involved, so
+  ubuntu`, `debian` or `fedora` adds those, opened with `lx --in ubuntu`; `lx --list` shows
+  what is installed and `lx --remove NAME` deletes one. No emulator is involved, so
   it is much faster than the built-in Linux below; it needs the same ELF loader as `run`,
   and has been tried on one console only. See
   [tooling/native-linux/README.md](tooling/native-linux/README.md).
 - **Built on that Linux, in the built-in shell** (each fetched on first use, after
   `lx --install`): `bash`; `web` for a terminal in any browser; `share` to make a folder a
-  network drive (tried from a Mac's Finder-style client; Windows not tried); `mosh` for a
+  network drive (WebDAV; tried with `curl` from a Mac, not yet with Finder or Windows); `mosh` for a
   connection that survives Wi-Fi drops; `tailscale` to sign the console in to your Tailscale
   network (signing in and reaching the console that way are not tried yet); `lx --export`
   and `--import` to carry a whole system as one file. These run in PS5Term's own tabs, not
@@ -108,8 +112,9 @@
 - The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
   text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
   app's own screens are translated into every language above).
-- Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far.
-  Reports from other firmware are welcome.
+- Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far. `run` and
+  what builds on it (`lx`, `web`, `launch`...) have a fix for firmware 14.xx that we could not
+  try ourselves. Reports from other firmware are welcome.
 
 ## A quick look
 
@@ -117,6 +122,7 @@ Host-rendered previews of the actual app scene (not console screenshots):
 
 <p align="center">
   <img src="docs/images/terminal.png" alt="The terminal" width="720" />
+  <img src="docs/images/tools.png" alt="The Tools menu" width="720" />
   <img src="docs/images/settings.png" alt="Settings" width="720" />
   <img src="docs/images/about.png" alt="About" width="720" />
 </p>
@@ -134,7 +140,8 @@ find **PS5Term** under Utilities and install it. New versions show up there as u
 [PS5Upload](https://ps5upload.phantomptr.com/)), and launch it with your homebrew launcher.
 
 Either way a compatible jailbreak and native app loader are required. The app owns its
-SSH/SFTP server and needs no separately sent payload or ELF loader. Updating keeps your
+SSH/SFTP server and needs no separately sent payload; only `run`, `lx` and what builds on them
+need an ELF loader on port 9021. Updating keeps your
 settings, SSH password and Linux files (they live in `/data/ps5term`).
 
 **Uninstalling:** the PS5 keeps `/data/ps5term` when the app is removed, and the Linux disk
@@ -145,7 +152,8 @@ afterwards is a few small files (settings and SSH keys).
 
 ## Quick start
 
-1. Open PS5Term. The built-in shell is ready; type `help`.
+1. Open PS5Term. The built-in shell is ready; type `help`, or open Tools (L3 → Tools, or
+   Ctrl+Shift+P).
 2. Open Settings (Options on the controller, Ctrl+Shift+S on a keyboard, or the
    Settings button) and choose **Enable / disable SSH**. SSH is off by default and the
    choice is saved on the console. Settings shows the connection command and the
