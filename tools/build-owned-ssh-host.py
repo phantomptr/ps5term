@@ -91,6 +91,10 @@ def build():
                   'src/terminal_model.cpp', 'src/terminal_transport.cpp', 'src/scrollback.cpp',
                   'src/platform/launcher.cpp', 'src/platform/pty_launcher.cpp', 'src/platform/guest_agent.cpp',
                   'src/platform/linux_subsystem.cpp', *service]
+    # The app's own files (app_*.cpp) and what they use, without listing each new one here.
+    extra = sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'src').glob('app_*.cpp'))
+    extra += ['src/saved_commands.cpp', 'src/completion.cpp', 'src/linux_bridge.cpp']
+    ui_sources += [path for path in extra if path not in ui_sources]
     host_pty = BUILD / 'ui-pty.o'
     subprocess.run([os.environ.get('HOST_CC', 'clang'), '-std=c11', '-O1', f'-I{ROOT / "src"}',
                     '-c', str(ROOT / 'src/platform/pty.c'), '-o', str(host_pty)], check=True)
