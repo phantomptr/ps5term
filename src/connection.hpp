@@ -124,6 +124,11 @@ class Connection
     {
         return program_mode_;
     }
+    // The built-in shell is up and waiting for a command.
+    bool shell_idle() const noexcept
+    {
+        return connected() && !native_ && !linux_ && !program_mode_ && !builtin_.busy();
+    }
     void configure_programs(platform::ProgramRunner::Config config) noexcept
     {
         program_.configure(config);

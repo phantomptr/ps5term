@@ -143,8 +143,22 @@ void App::key(Key k, char ch) noexcept
             about_open_ = false;
         return;
     }
+    if (k == Key::tools)
+    {
+        if (tools_open_)
+            tools_open_ = false;
+        else if (!settings_open_)
+            open_tools();
+        return;
+    }
+    if (tools_open_ && !settings_open_ && k != Key::saved_commands)
+    {
+        tools_key(k, ch);
+        return;
+    }
     if (k == Key::saved_commands)
     {
+        tools_open_ = false;
         if (commands_open_)
             commands_open_ = false;
         else if (!settings_open_)
@@ -534,6 +548,7 @@ void App::key(Key k, char ch) noexcept
     case Key::select_text:
     case Key::go_tab:
     case Key::saved_commands:
+    case Key::tools:
     case Key::insert: // no insert mode in the built-in line editor
         break;
     case Key::search:
@@ -569,6 +584,7 @@ void App::tick(std::uint64_t now) noexcept
         bridge_.stop();
     }
     tick_session();
+    tick_tools();
     const auto primary_before = model_.history_end();
     connection_.tick(model_, now);
     if (active_tab_ && primary_scroll_ && model_.history_end() > primary_before)
@@ -794,6 +810,11 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
 #endif
         return;
     }
+    if (tools_open_)
+    {
+        tools_controller(p);
+        return;
+    }
     if (commands_open_)
     {
         commands_controller(p);
@@ -1005,6 +1026,8 @@ void App::draw(ps5::demo::Canvas &c) noexcept
             draw_menu(c);
         if (commands_open_)
             draw_commands(c);
+        if (tools_open_)
+            draw_tools(c);
     }
     draw_pointer(c);
 }
@@ -1015,15 +1038,15 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     c.text(72, 64, ">_", 3, cyan);
     c.text(160, 66, "PS5Term", 3, text);
     c.text(160, 102, tr("Your console. Your tools."), 1, muted);
-    c.circle(1448, 80, 5, active_connection().connected() ? cyan : amber);
-    c.text(1468, 72,
+    c.circle(1448, 66, 5, active_connection().connected() ? cyan : amber);
+    c.text(1468, 58,
            active_connection().connected() ? tr("LOCAL / CONNECTED")
            : active_connection().failed()  ? tr("LOCAL / OFFLINE")
                                            : tr("LOCAL / STARTING"),
            2, muted);
     c.rectangle(64, 140, 1792, 2, edge);
     draw_tabs(c);
-    c.text(1160, 78,
+    c.text(1168, 60,
            ssh_enabled_ ? (ssh_.listening() ? tr("SSH ON")
                            : ssh_.failed()  ? tr("SSH ERROR")
                                             : tr("SSH STARTING"))
@@ -1031,8 +1054,8 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
            1, ssh_enabled_ && ssh_.listening() ? cyan : muted);
     if (mouse_connected_)
     {
-        c.circle(1160, 110, 4, cyan);
-        c.text(1172, 106, tr("MOUSE"), 1, cyan);
+        c.circle(1172, 107, 4, cyan);
+        c.text(1184, 102, tr("MOUSE"), 1, cyan);
     }
     // Labels name the keys of the input in use; in a Linux program F-keys are its own.
     const bool program_keys = program_owns_function_keys();
@@ -1048,8 +1071,8 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
                  pick(tr("Interrupt (Ctrl+C)"), tr("Interrupt"), tr("Interrupt (L2+Circle)")), 1,
                  muted);
     if (hover(ui::settings_label))
-        c.rectangle(1472, 158, 160, 24, hover_bg);
-    c.text(1480, 166,
+        c.rectangle(1472, 148, 160, 24, hover_bg);
+    c.text(1480, 156,
            pick(program_keys ? tr("Settings (Ctrl+Shift+S)") : tr("Settings (F6)"), tr("Settings"),
                 tr("Settings (Options)")),
            1, hover(ui::settings_label) ? text : muted);
@@ -1835,7 +1858,7 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
         return;
     }
     if (split_ && !settings_open_ && !password_entry_.active() && !menu_open_ && !search_open_ &&
-        !commands_open_ && (s.buttons & 1) && !(mouse_buttons_ & 1) &&
+        !commands_open_ && !tools_open_ && (s.buttons & 1) && !(mouse_buttons_ & 1) &&
         std::abs(pointer_.x - ui::divider_x(split_left_)) <= 12 && pointer_.y >= 202 &&
         pointer_.y < 202 + (keyboard_ ? 420 : 626))
     {
@@ -1851,6 +1874,17 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
     }
     const auto pressed = s.buttons & ~mouse_buttons_, released = mouse_buttons_ & ~s.buttons;
     mouse_buttons_ = s.buttons;
+    if (tools_open_ && !settings_open_ && !password_entry_.active())
+    {
+        // Like the saved commands list: click a row, right-click closes.
+        if (pressed & 1)
+            tools_click();
+        if (pressed & 2)
+            tools_open_ = false;
+        if (released & 1)
+            drag_mode_ = 0;
+        return;
+    }
     if (commands_open_ && !settings_open_ && !password_entry_.active())
     {
         // The saved commands list owns the mouse: click a row, right-click closes.
@@ -1959,9 +1993,9 @@ void App::left_press(std::uint64_t now) noexcept
             toggle_split();
             return;
         }
-        if (ui::focus_pane_button.contains(x, y))
+        if (ui::tools_button.contains(x, y))
         {
-            focus_other_pane();
+            open_tools();
             return;
         }
         if (ui::new_tab_button.contains(x, y))
@@ -2299,6 +2333,9 @@ void App::menu_action(ui::MenuItem item) noexcept
     case ui::MenuItem::search:
         open_search();
         break;
+    case ui::MenuItem::tools:
+        open_tools();
+        break;
     case ui::MenuItem::saved_commands:
         open_commands();
         break;
@@ -2564,7 +2601,7 @@ void App::open_settings() noexcept
     password_visible_ = false;
     password_entry_.cancel();
     menu_open_ = false;
-    commands_open_ = false;
+    commands_open_ = tools_open_ = false;
 }
 void App::close_settings() noexcept
 {
@@ -3194,13 +3231,13 @@ bool App::focus_pointer_pane() noexcept
     mouse_buttons_ = 0;
     return true;
 }
-bool App::new_tab() noexcept
+bool App::new_tab(bool console) noexcept
 {
     for (unsigned i = 0; i < tabs_.size(); ++i)
     {
         if (tabs_[i])
             continue;
-        auto *peer = active_connection().environment() == Connection::Environment::linux_guest
+        auto *peer = !console && active_connection().environment() == Connection::Environment::linux_guest
                          ? &connection_.guest_agent()
                          : nullptr;
         if (peer && !peer->alive())
@@ -3313,7 +3350,7 @@ void App::move_menu_focus(int direction) noexcept
 bool App::program_owns_function_keys() const noexcept
 {
     return !settings_open_ && !menu_open_ && !search_open_ && !output_selection_ &&
-           !commands_open_ && active_connection().native() && active_connection().connected();
+           !commands_open_ && !tools_open_ && active_connection().native() && active_connection().connected();
 }
 unsigned App::open_tabs() const noexcept
 {
@@ -3354,10 +3391,8 @@ void App::draw_tabs(ps5::demo::Canvas &c) noexcept
                  split_ ? pick(tr("Unsplit (Ctrl+Shift+E)"), tr("Unsplit"), tr("Unsplit (L3 menu)"))
                         : pick(tr("Split (Ctrl+Shift+E)"), tr("Split"), tr("Split (L3 menu)")),
                  1, cyan);
-    label_button(
-        c, ui::focus_pane_button,
-        pick(tr("Focus other (Ctrl+Shift+O)"), tr("Focus other"), tr("Focus other (L3 menu)")), 1,
-        split_ ? cyan : muted);
+    label_button(c, ui::tools_button,
+                 pick(tr("Tools (Ctrl+Shift+P)"), tr("Tools"), tr("Tools (L3 menu)")), 1, cyan);
     label_button(c, ui::new_tab_button,
                  pick(tr("New tab (Ctrl+Shift+T)"), tr("New tab"), tr("New tab (L3 menu)")), 1,
                  cyan);
@@ -3380,7 +3415,7 @@ void App::draw_tabs(ps5::demo::Canvas &c) noexcept
             c.rectangle(rect.x, rect.y, rect.w, rect.h, edge);
         label_button(c, rect, title, 1, i == active_tab_ ? cyan : muted);
     }
-    c.text(700, 116, tab_notice_, 1, muted);
+    c.text(708, 102, tab_notice_, 1, muted);
 }
 
 // ---- Linux environments ----------------------------------------------------

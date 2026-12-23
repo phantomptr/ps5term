@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../tooling/native-linux/linedisc.h"
+#include "../../tooling/native-linux/procfs.h"
 #include "../../tooling/native-linux/unpack.h"
 #include "../../tooling/native-linux/x86len.h"
 #include "unpack_fixture.inc"
@@ -291,12 +292,79 @@ static void terminal_lines(void)
     assert(seen.nread == sizeof many);
 }
 
+/* /proc: what paths name, and the text ps and top read. */
+static void proc_files(void)
+{
+    int pid, number;
+#define NODE(path) proc_parse(path, 42, &pid, &number)
+    assert(NODE("/proc") == PROC_ROOT && NODE("/proc/") == PROC_ROOT &&
+           NODE("/process") == PROC_NONE);
+    assert(NODE("/proc/self") == PROC_PROCESS && pid == 42);
+    assert(NODE("/proc/self/stat") == PROC_STAT && pid == 42 && NODE("/proc/stat") == PROC_SYSTEM);
+    assert(NODE("/proc/selfish") == PROC_NONE && NODE("/proc/7x") == PROC_NONE);
+    assert(NODE("/proc/1234/cmdline") == PROC_CMDLINE && pid == 1234);
+    assert(NODE("/proc/self/fd") == PROC_FDS && NODE("/proc/self/fd/17") == PROC_FD &&
+           number == 17);
+    assert(NODE("/proc/self/fd/x") == PROC_NONE && NODE("/proc/self/fd/1/2") == PROC_NONE);
+    assert(NODE("/proc/0/stat") == PROC_NONE && NODE("/proc/99999999999/stat") == PROC_NONE);
+    assert(NODE("/proc/sys/kernel/osrelease") == PROC_OSRELEASE &&
+           NODE("/proc/nothing") == PROC_NONE);
+#undef NODE
+    struct proc_facts facts = {.pid = 7,
+                               .parent = 1,
+                               .group = 7,
+                               .session = 7,
+                               .foreground = 7,
+                               .threads = 2,
+                               .state = 'S',
+                               .name = "a b) c",
+                               .command = "sh\0-c\0ls",
+                               .command_size = 9,
+                               .started = 500,
+                               .used = 25,
+                               .resident = 8192};
+    struct proc_system system = {
+        .uptime = 12345, .used = 25, .total = 8ull << 30, .available = 4ull << 30, .now = 1000};
+    char text[2048];
+    size_t size = proc_text(PROC_STAT, &facts, &system, text, sizeof text);
+    /* fields are counted from the last ")", as ps does; there are 52 in all */
+    char *rest = strrchr(text, ')');
+    int fields = 2, parent = 0;
+    assert(size && rest && sscanf(rest + 2, "S %d", &parent) == 1 && parent == 1);
+    for (char *word = strtok(rest + 1, " \n"); word; word = strtok(NULL, " \n"))
+    {
+        fields++;
+        if (fields == 14)
+            assert(!strcmp(word, "25"));
+        if (fields == 20)
+            assert(!strcmp(word, "2"));
+        if (fields == 22)
+            assert(!strcmp(word, "500"));
+        if (fields == 24)
+            assert(!strcmp(word, "2"));
+    }
+    assert(fields == 52);
+    assert(proc_text(PROC_CMDLINE, &facts, &system, text, sizeof text) == 9 &&
+           !memcmp(text, "sh\0-c\0ls", 9));
+    assert(proc_text(PROC_STAT, NULL, &system, text, sizeof text) == 0);
+    size = proc_text(PROC_UPTIME, NULL, &system, text, sizeof text);
+    assert(size == strlen(text) && !strcmp(text, "123.45 0.00\n"));
+    assert(proc_text(PROC_MEMINFO, NULL, &system, text, 20) == 19); /* cut, and ended */
+    /* folder entries: whole or not at all */
+    uint8_t entry[32];
+    assert(proc_entry(entry, sizeof entry, "self", 4) == 16 && entry[4] == 16 && entry[6] == 4 &&
+           entry[7] == 4 && !strcmp((char *)entry + 8, "self"));
+    assert(proc_entry(entry, 12, "self", 4) == 0);
+}
+
 int main(void)
 {
+    proc_files();
     lengths();
     unpack();
     terminal_lines();
-    puts("PASS: instruction lengths; SHA-256, gzip and tar; terminal line editing, for the native "
+    puts("PASS: instruction lengths; SHA-256, gzip and tar; terminal line editing; /proc text, for "
+         "the native "
          "Linux runner");
     return 0;
 }

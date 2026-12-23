@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-sdk="$root/.deps/backend/ps5-payload-sdk"
+sdk="$root/.deps/backend/sdk-v0.50/ps5-payload-sdk"
 [[ -x "$sdk/bin/prospero-clang" ]] || bash "$root/tools/build-run-payload.sh" >/dev/null # fetches the SDK
 out="$root/build/native-linux"
 mkdir -p "$out"

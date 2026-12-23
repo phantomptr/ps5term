@@ -1463,37 +1463,67 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         return;
     if (cmd == "help")
     {
-        append(
-            "Built-in commands (Settings > Start Linux gives a full Linux shell):\n"
-            "  files:  ls [-alh] cat cp mv rm [-f] mkdir [-p] rmdir touch chmod stat du [-shk]\n"
-            "  text:   grep [-ivcn] head tail wc sort [-rn] uniq [-c] tee [-a] xxd sha256sum\n"
-            "  system: pwd cd id uname [-asnrm] hostname whoami date basename dirname\n"
-            "          ps [-f] kill [-SIG|-l] PID uptime free [-h] nproc sysinfo sysctl NAME\n"
-            "  other:  echo printf sleep env export unset true false clear help\n"
-            "          qr TEXT shows a QR code for a phone to scan (an address, a link)\n"
-            "          report (the app and console facts for a compatibility report)\n"
-            "  PS5:    notify TEXT (a pop-up on the PS5's screen), games (titles this app can\n"
-            "          see: homebrew, extended storage)\n"
-            "  Linux:  linux-port [add|remove] PORT opens a PS5 port to a server in Linux\n"
-            "  keys:   Tab completes a command or file name; Ctrl+R searches earlier lines\n"
-            "  programs: run PATH [ARGS] runs a PS5 ELF program in this tab (needs an ELF\n"
-            "          loader on port 9021; Ctrl+C interrupts; no TTY, so the size is fixed)\n"
-            "  native Linux: lx --install fetches Alpine Linux (x86-64); lx opens its shell,\n"
-            "          lx COMMAND runs one command. It runs on the PS5's own CPU (experimental;\n"
-            "          needs the ELF loader too). The PS5's files are under /ps5 there.\n"
-            "          Also: lx --install ubuntu|debian|fedora, then lx --in NAME [COMMAND];\n"
-            "          lx --export NAME FILE.tar.gz and lx --import NAME FILE.tar.gz.\n"
-            "  from that Linux (each fetched on first use): bash [ARGS]; web [PORT] a\n"
-            "          terminal in a browser; share [FOLDER] the folder as a network drive\n"
-            "          (WebDAV); mosh [PORT]; tailscale [ARGS] (tailscale up to sign in,\n"
-            "          tailscale stop to end it). Not over SSH, and not with | or >.\n"
-            "  titles: games --all lists every installed title (games: those this app can\n"
-            "          see without a loader); launch TITLEID starts a PS5 title\n"
-            "Combine: cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
-            "Redirect: > file, >> file, < file, 2> file, 2>&1\n"
-            "Wildcards: final filename * and ?; quote literal patterns; Linux has full globbing\n"
-            "Variables: NAME=value, export NAME=value, $NAME, ${NAME}, $?, $PWD, $HOME; ~ is "
-            "/data\n");
+        // Short first, one screen at any text size; the details by topic.
+        const std::string_view topic = argc > 1 ? argv[1] : "";
+        if (topic.empty())
+            append("Everyday:  ls  cd  cat  cp  mv  rm  mkdir  grep  du  ps  clear\n"
+                   "PS5:       games  launch TITLEID  notify TEXT  sysinfo  run PROGRAM\n"
+                   "Linux:     lx --install  then  lx  (Linux on the PS5's own CPU)\n"
+                   "Network:   web  share  mosh  tailscale\n"
+                   "\n"
+                   "More:      help files | text | system | ps5 | linux | network | shell\n"
+                   "Tab completes a name, Ctrl+R searches earlier lines. The Tools panel\n"
+                   "(Ctrl+Shift+P, or the L3 menu) starts these without typing.\n");
+        else if (topic == "files")
+            append("ls [-alh]  cat  cp  mv  rm [-f]  mkdir [-p]  rmdir  touch  chmod  stat\n"
+                   "du [-shk]  pwd  cd  basename  dirname  sha256sum  xxd\n"
+                   "Wildcards: * and ? in the last part of a path; quote a name to keep them.\n");
+        else if (topic == "text")
+            append("grep [-ivcn]  head  tail  wc  sort [-rn]  uniq [-c]  tee [-a]  xxd\n"
+                   "echo  printf  qr TEXT (a QR code for a phone to scan)\n");
+        else if (topic == "system")
+            append("ps [-f]  kill [-SIG|-l] PID  uptime  free [-h]  nproc  sysinfo  sysctl NAME\n"
+                   "uname [-asnrm]  hostname  whoami  id  date  sleep\n"
+                   "report  the app and console facts for a compatibility report\n");
+        else if (topic == "ps5")
+            append("games           titles this app can see: homebrew, extended storage\n"
+                   "games --all     every installed title (needs the ELF loader)\n"
+                   "launch TITLEID  start a PS5 title (needs the ELF loader)\n"
+                   "notify TEXT     a pop-up on the PS5's screen\n"
+                   "run PATH [ARGS] a PS5 ELF program in this tab; Ctrl+C interrupts it\n"
+                   "The ELF loader is the one on port 9021.\n");
+        else if (topic == "linux")
+            append("On the PS5's own CPU (experimental; needs the ELF loader on port 9021):\n"
+                   "  lx --install [NAME]    alpine (about 4 MB), ubuntu, debian or fedora\n"
+                   "  lx [COMMAND]           Alpine's shell, or one command in it\n"
+                   "  lx --in NAME [COMMAND] the same in another system\n"
+                   "  lx --list              what is installed and its size\n"
+                   "  lx --remove NAME       delete a system\n"
+                   "  lx --export NAME FILE.tar.gz   and   lx --import NAME FILE.tar.gz\n"
+                   "  bash [ARGS]            Bash in this folder\n"
+                   "  The PS5's files are under /ps5 there.\n"
+                   "In the app (slower, no loader): Settings > Start Linux.\n"
+                   "  linux-port [add|remove] PORT   opens a PS5 port to a server in it\n");
+        else if (topic == "network")
+            append("web [PORT]       this console's shell in a web browser\n"
+                   "share [FOLDER]   the folder as a network drive (WebDAV)\n"
+                   "mosh [PORT]      a connection that survives Wi-Fi drops\n"
+                   "tailscale up     sign in to your Tailscale network; tailscale stop ends it\n"
+                   "These need lx --install first, and run in PS5Term's own tabs: not over SSH,\n"
+                   "and not with | or >. SSH and SFTP are in Settings.\n");
+        else if (topic == "shell")
+            append("Combine:   cmd1 | cmd2, cmd1 ; cmd2, cmd1 && cmd2, cmd1 || cmd2\n"
+                   "Redirect:  > file, >> file, < file, 2> file, 2>&1\n"
+                   "Variables: NAME=value, export NAME=value, unset NAME, env, $NAME, ${NAME},\n"
+                   "           $?, $PWD, $HOME; ~ is /data\n"
+                   "Keys:      Tab completes, Ctrl+R searches earlier lines, Ctrl+C stops\n"
+                   "Also:      true  false  clear\n");
+        else
+        {
+            diagnostic("help: no such topic. Topics: files text system ps5 linux network shell\n",
+                       1);
+            return;
+        }
         finish();
         return;
     }
@@ -1834,8 +1864,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             {
                 diagnostic(exporting ? "lx: that system is not installed\n"
                                      : "lx: a folder of that name is already under "
-                                       "/data/ps5term/native (remove it first: lx rm -r "
-                                       "/ps5/data/ps5term/native/NAME)\n",
+                                       "/data/ps5term/native (remove it first: lx --remove NAME)\n",
                            1);
                 return;
             }
@@ -1870,6 +1899,55 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
             execute_command(count, words.data());
             return;
         }
+        if (argc >= 2 && std::strcmp(argv[1], "--list") == 0)
+        {
+            static char list_flag[] = "-L", native_root[] = "/data/ps5term/native";
+            if (argc != 2)
+            {
+                usage("lx --list");
+                return;
+            }
+            if (!have_runner())
+                return;
+            for (char *word : {list_flag, native_root})
+                words[static_cast<std::size_t>(count++)] = word;
+            execute_command(count, words.data());
+            return;
+        }
+        if (argc >= 2 && std::strcmp(argv[1], "--remove") == 0)
+        {
+            static char remove_flag[] = "-R";
+            const bool sure = argc == 4 && std::strcmp(argv[3], "--yes") == 0;
+            if (argc < 3 || argc > 4 || (argc == 4 && !sure) || !system_name(argv[2]))
+            {
+                usage("lx --remove NAME  (lx --list shows the names)");
+                return;
+            }
+            if (!folder_there(argv[2]))
+            {
+                diagnostic("lx: no system of that name. lx --list shows them.\n", 1);
+                return;
+            }
+            if (!sure)
+            {
+                // It holds the user's own files too: never on the first line typed.
+                char text[320];
+                std::snprintf(text, sizeof text,
+                              "This deletes %s with everything in it: its packages and the files "
+                              "you kept there. Close its programs first.\n"
+                              "To go ahead: lx --remove %s --yes\n",
+                              argv[2], argv[2]);
+                diagnostic(text, 1);
+                return;
+            }
+            if (!have_runner())
+                return;
+            std::snprintf(root, sizeof root, "/data/ps5term/native/%s", argv[2]);
+            for (char *word : {remove_flag, root})
+                words[static_cast<std::size_t>(count++)] = word;
+            execute_command(count, words.data());
+            return;
+        }
         if (argc >= 2 && std::strcmp(argv[1], "--install") == 0)
         {
             if (argc > 3 || (argc == 3 && !known(argv[2])))
@@ -1883,8 +1961,7 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 return;
             if (installed(system))
             {
-                diagnostic("lx: that system is already there. To start over, remove its folder "
-                           "under /data/ps5term/native first (rm -r).\n",
+                diagnostic("lx: that system is already there. To start over: lx --remove NAME\n",
                            1);
                 return;
             }

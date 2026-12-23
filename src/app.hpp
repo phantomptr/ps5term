@@ -169,7 +169,7 @@ class App
     {
         return active_tab_ ? tabs_[active_tab_ - 1]->connection : connection_;
     }
-    bool new_tab() noexcept;
+    bool new_tab(bool console = false) noexcept; // console: the PS5's shell, whatever is in front
     void close_tab() noexcept;
     void switch_tab(unsigned) noexcept;
     // A Linux program is on screen with no app dialog open: F-keys are the program's.
@@ -341,6 +341,19 @@ class App
     void commands_remove(unsigned row) noexcept;
     std::string_view commands_source() const noexcept; // what the Save row would save
     void draw_commands(ps5::demo::Canvas &canvas) noexcept;
+    // The Tools panel (app_tools.cpp): PS5Term's commands without typing them.
+    const char *tools_linux_path_ = "/data/ps5term/native/alpine";
+    bool tools_open_ = false, tools_linux_ = false;
+    unsigned tools_focus_ = 0, tools_tab_ = 0;
+    const char *tools_notice_ = "", *tools_command_ = nullptr; // the command waits for its shell
+    std::uint64_t tools_until_ = 0;
+    void open_tools() noexcept;
+    void tick_tools() noexcept;
+    void tools_key(Key key, char character) noexcept;
+    void tools_controller(std::uint32_t pressed) noexcept;
+    void tools_click() noexcept;
+    void tools_activate(unsigned row) noexcept;
+    void draw_tools(ps5::demo::Canvas &canvas) noexcept;
     void select_all() noexcept;
     void clear_screen() noexcept;
     void close_settings() noexcept;

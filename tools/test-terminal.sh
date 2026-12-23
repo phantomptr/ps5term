@@ -10,7 +10,7 @@ if [[ $(uname -s) == Darwin ]]; then link_flags=(-Wl,-dead_strip); fi
 cxx=${HOST_CXX:-clang++}
 flags=(-std=c++20 -Wall -Wextra -Werror -Isrc)
 # App sources beyond the long-standing list in the app test lines below.
-app_extra=(src/app_style.cpp src/app_commands.cpp src/saved_commands.cpp src/app_editing.cpp src/completion.cpp src/linux_bridge.cpp src/app_session.cpp)
+app_extra=(src/app_style.cpp src/app_commands.cpp src/app_tools.cpp src/saved_commands.cpp src/app_editing.cpp src/completion.cpp src/linux_bridge.cpp src/app_session.cpp)
 "$cxx" "${flags[@]}" -D__PROSPERO__ tests/terminal/test_pty_policy.cpp src/platform/pty_launcher.cpp -o "$output"/pty-policy
 "$cxx" "${flags[@]}" -DPS5TERM_LINUX_SUBSYSTEM -DPS5TERM_GUEST_MMAP_TEST -Ibackend/subsystem tests/terminal/test_linux_subsystem.cpp src/platform/linux_subsystem.cpp src/i18n.cpp src/platform/guest_agent.cpp -o "$output"/linux-loader
 "$cxx" "${flags[@]}" -DPS5TERM_LINUX_SUBSYSTEM -DPS5TERM_LINUX_PERSISTENCE -DPS5TERM_GUEST_MMAP_TEST -Ibackend/subsystem tests/terminal/test_linux_subsystem.cpp src/platform/linux_subsystem.cpp src/i18n.cpp src/platform/guest_agent.cpp src/platform/linux_data_disk.cpp -o "$output"/linux-loader-data

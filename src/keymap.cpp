@@ -50,6 +50,11 @@ void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexce
         cb(Key::saved_commands, 0);
         return;
     }
+    if ((mods & 0x11) && (mods & 0x22) && k == 19) // P
+    {
+        cb(Key::tools, 0);
+        return;
+    }
     if ((mods & 0x11) && (mods & 0x22) && k >= 30 && k <= 33)
     {
         cb(Key::go_tab, static_cast<char>(k - 30));

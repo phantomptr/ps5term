@@ -15,7 +15,8 @@
  * program's own loader, such as musl's, is loaded for it), fork/exec/wait, pipes, signals,
  * a terminal kept in memory (PS5Term is told when to send single keys), sockets, and a root
  * folder (-r) that the program sees as "/", with the PS5's own files under /ps5.
- * Not provided: threads, and whatever answers "not provided" under -t.
+ * Also threads, pseudo-terminals, and a /proc with the processes started from here.
+ * Not provided: whatever answers "not provided" under -t.
  */
 #include <sys/types.h>
 #include <dirent.h>
@@ -44,6 +45,7 @@
 #include "x86len.h"
 #include "unpack.h"
 #include "linedisc.h"
+#include "procfs.h"
 
 /* The saved registers in the signal context, as indexes of 8-byte words (firmware 13.60,
  * measured: the layout is FreeBSD's, 0x30 bytes further in). */
@@ -150,6 +152,7 @@ struct thread {
     uint64_t alt_stack, alt_size;   /* the stack this thread asked to have its signal handlers run on (sigaltstack) */
     uint64_t guest_rsp;             /* the program's stack pointer at the system call being answered */
     volatile int started;
+    int host_tid;                   /* the PS5's number for this thread (the first one's `tid` is the process's) */
 } __attribute__((aligned(64)));
 _Static_assert(__builtin_offsetof(struct thread, site) == 0x140 && __builtin_offsetof(struct thread, stack_top) == 0x148 &&
                __builtin_offsetof(struct thread, self) == 0x150 && __builtin_offsetof(struct thread, vectors) == 0x200, "the stubs' assembly uses these offsets");
@@ -991,6 +994,7 @@ static void folder_forget(int fd)
     free(folders[fd].block);
     folders[fd].block = NULL;
 }
+static int proc_folder(const char *path, uint8_t *out, size_t room);
 static long lx_getdents64(int fd, uint8_t *out, size_t capacity)
 {
     if (fd < 0 || fd >= 1024) return -9;
@@ -998,6 +1002,7 @@ static long lx_getdents64(int fd, uint8_t *out, size_t capacity)
     if (!f->block) {
         if (!(f->block = malloc(65536))) return -12;
         f->used = f->at = 0;
+        if (root_len && fd_paths[fd] && !strncmp(fd_paths[fd], "/proc", 5)) f->used = proc_folder(fd_paths[fd], (uint8_t *)f->block, 65536); /* made up here; the real folder adds . and .. */
     }
     size_t used = 0;
     for (;;) {
@@ -1027,6 +1032,61 @@ static long lx_getdents64(int fd, uint8_t *out, size_t capacity)
     }
 }
 
+/* ---- the processes started from here ------------------------------------------------------- */
+
+/* Kept in memory they all share, for /proc: the PS5 knows each of them only as "lxrun". A
+ * process fills its own place in when it is made and when it becomes another program, and
+ * gives it back when it ends; one that was killed is noticed when somebody looks. */
+struct process { volatile int pid; int parent, terminal, threads; uint64_t started; char name[16], exe[256], command[512]; int command_size; };
+#define PROCESSES 256
+static int my_terminal;       /* this process's controlling terminal, or -1 */
+static struct process *processes, *process;
+static uint64_t hundredths(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 100 + (uint64_t)t.tv_nsec / 10000000; }
+static struct process *process_find(int pid)
+{
+    for (int i = 0; processes && i < PROCESSES; i++) if (processes[i].pid == pid) return &processes[i];
+    return NULL;
+}
+static int process_there(struct process *p)
+{
+    int pid = p->pid;
+    if (!pid) return 0;
+    if (pid == getpid() || kill(pid, 0) == 0 || errno != ESRCH) return 1;
+    __sync_bool_compare_and_swap(&p->pid, pid, 0);
+    return 0;
+}
+static void process_start(void) /* the first one */
+{
+    void *shared = mmap(NULL, page_up(sizeof(struct process) * PROCESSES), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    if (shared == MAP_FAILED) return;
+    processes = shared; process = &processes[0];
+    process->pid = getpid(); process->threads = 1; process->started = hundredths();
+}
+static void process_forked(int parent) /* in the new one */
+{
+    struct process *from = process;
+    int pid = getpid();
+    process = NULL;
+    for (int look = 0; look < 2 && !process; look++) /* the second time, places of processes that were killed too */
+        for (int i = 0; i < PROCESSES && processes && !process; i++)
+            if ((look ? !process_there(&processes[i]) : !processes[i].pid) && __sync_bool_compare_and_swap(&processes[i].pid, 0, pid)) process = &processes[i];
+    if (!process) return;
+    if (from) { memcpy(process->name, from->name, sizeof process->name); memcpy(process->exe, from->exe, sizeof process->exe);
+        memcpy(process->command, from->command, sizeof process->command); process->command_size = from->command_size; }
+    else { process->name[0] = process->exe[0] = 0; process->command_size = 0; }
+    process->parent = parent; process->terminal = my_terminal; process->threads = 1; process->started = hundredths();
+}
+static void process_named(const char *path, const uint64_t *strings, int count) /* it is now this program, with these arguments */
+{
+    if (!process) return;
+    const char *name = strrchr(path, '/');
+    snprintf(process->name, sizeof process->name, "%s", name ? name + 1 : path);
+    snprintf(process->exe, sizeof process->exe, "%s", path);
+    int used = 0, room = (int)sizeof process->command;
+    for (int i = 0; i < count && used < room; i++) { used += snprintf(process->command + used, (size_t)(room - used), "%s", (const char *)strings[i]) + 1; if (used > room) used = room; }
+    process->command_size = used;
+}
+
 /* ---- the terminal ------------------------------------------------------------------------- */
 
 /* The PS5 has no terminal device: a `run` program's input and output are a socket to
@@ -1051,11 +1111,10 @@ struct terminal {
  * PS5 does not have (posix_openpt: no such call) and are made here: see pty_open. */
 #define TERMINALS 17
 static struct terminal *terminals, *terminal;
-static int my_terminal;       /* this process's controlling terminal, or -1 */
 /* What a descriptor is, when it is not simply the PS5's: the terminal, or one of the devices
  * a program expects and the PS5 does not let it open (/dev/null, zero, urandom). Those are
  * backed by the read end of a closed pipe and answered here. */
-enum { FD_PLAIN, FD_TERMINAL, FD_PTY, FD_TIMER, FD_NETLINK, FD_NULL, FD_ZERO, FD_RANDOM, FD_EVENT };
+enum { FD_PLAIN, FD_TERMINAL, FD_PTY, FD_TIMER, FD_NETLINK, FD_SIGNAL, FD_NULL, FD_ZERO, FD_RANDOM, FD_EVENT };
 static int16_t event_peer[1024]; /* for an event descriptor: the hidden end its counts are written to; for the master of a pseudo-terminal: its slave's end */
 static uint8_t fd_kinds[1024];
 static int fd_high = 2; /* the highest descriptor seen, so that exec need not ask about all 1024 */
@@ -1336,7 +1395,7 @@ static long pty_slave_open(int number, int flags)
     slave_added(fd);
     if (flags & 0x800) fcntl(fd, F_SETFL, O_NONBLOCK);
     if (flags & 0x80000) fcntl(fd, F_SETFD, FD_CLOEXEC);
-    if (!(flags & 0x100) && my_terminal < 0 && getsid(0) == getpid()) { my_terminal = number; terminals[number].foreground = getpgrp(); } /* not O_NOCTTY, by a session leader without one */
+    if (!(flags & 0x100) && my_terminal < 0 && getsid(0) == getpid()) { my_terminal = number; if (process) process->terminal = number; terminals[number].foreground = getpgrp(); } /* not O_NOCTTY, by a session leader without one */
     return fd;
 }
 static void pty_put(int to, const uint8_t *bytes, size_t size)
@@ -1464,6 +1523,7 @@ static int ours(int bsd) { return bsd == SIGILL || bsd == SIGSEGV || bsd == SIGB
  * handles a system call; the program's handler is then entered from there. */
 static int collected_signals;
 static uint32_t caught_bsd; /* PS5 signal numbers the program has handlers for, as a mask */
+static uint64_t signals_read; /* Linux numbers, bit n-1: those a signalfd was made for. They are kept even with no handler (SIGCHLD would be dropped) */
 static void held_signal(int sig) { (void)sig; } /* never runs: its signals are always held back */
 static void plain_mask(uint64_t lx, uint32_t out[4])
 {
@@ -1530,6 +1590,14 @@ static int signal_woke(void) /* take what it has to say; whether it had anything
     struct timespec none = {0, 0};
     return signal_queue >= 0 && sys6(363, signal_queue, 0, 0, (long)got, 8, (long)&none) > 0;
 }
+/* Whether what woke a wait is something the program is to be told about: a signal it has a
+ * handler for and is not holding back. */
+static int signal_ready(void)
+{
+    collect(1);
+    for (uint64_t ready = waiting & ~blocked; ready; ready &= ready - 1) { int lx = __builtin_ctzll(ready) + 1; if (actions[lx].handler != 1) return 1; }
+    return 0;
+}
 static void set_blocked(uint64_t lx)
 {
     uint32_t mask[4];
@@ -1553,12 +1621,13 @@ static void sync_action(int lx)
     if (!bsd || ours(bsd) || bsd == SIGKILL || bsd == SIGSTOP) return;
     uint64_t handler = actions[lx].handler;
     if (collected_signals) {
-        if (handler > 1) { caught_bsd |= 1u << (bsd - 1); host_action(bsd, (void *)held_signal); }
+        if (handler > 1 || (!handler && (signals_read >> (lx - 1) & 1))) { caught_bsd |= 1u << (bsd - 1); host_action(bsd, (void *)held_signal); }
         else { caught_bsd &= ~(1u << (bsd - 1)); host_action(bsd, (void *)(uintptr_t)handler); }
         set_blocked(blocked);
         return;
     }
-    if (handler > 1 || (is_top && forwarded(bsd))) host_action(bsd, (void *)on_signal);
+    if (handler == 0 && (signals_read >> (lx - 1) & 1)) host_action(bsd, (void *)held_signal); /* held back by the program's own mask, and read */
+    else if (handler > 1 || (is_top && forwarded(bsd))) host_action(bsd, (void *)on_signal);
     else host_action(bsd, (void *)(uintptr_t)handler);
 }
 /* What a signal does when the program has no handler for it. */
@@ -1943,6 +2012,7 @@ __attribute__((noreturn, used)) void exec_finish(void)
     for (int i = 0; i < nregions; i++) free(regions[i].bits);
     nregions = 0;
     nmodules = 0;
+    if (signals_read) { signals_read = 0; for (int lx = 1; lx < 32; lx++) sync_action(lx); }
     for (int i = 0; i < nspans; i++) munmap((void *)spans[i].start, spans[i].size);
     nspans = 0;
     for (int i = 0; i < 2; i++) if (pools[i].base) { pool_give(&pools[i], 0, pools[i].pages); pools[i].stubs_next = pools[i].stubs; }
@@ -1980,6 +2050,34 @@ __attribute__((noreturn, used)) void exec_finish(void)
     __builtin_unreachable();
 }
 
+/* A program is replaced by one of its threads: the others must never run again, because their
+ * memory is about to be given back. There is no ending another thread from outside, but the
+ * PS5 can suspend one for good (thr_suspend_ucontext, 632). The caller holds the lock on the
+ * tables, so none is stopped half-way through one. */
+static int thread_ids[512];
+static int threads_stop(void)
+{
+    int mine = me()->host_tid, stopped[512], count = 0;
+    for (int i = 0; i < 512; i++) {
+        int tid = thread_ids[i];
+        if (!tid || tid == mine) continue;
+        long r = sys3(632, tid, 0, 0);
+        if (r < 0 && r != -ESRCH) {
+            if (trace) say("[lxrun: thread %d cannot be stopped: PS5 error %ld]\n", tid, -r);
+            while (count) sys3(633, stopped[--count], 0, 0); /* thr_resume_ucontext */
+            return 0;
+        }
+        if (r >= 0) stopped[count++] = tid;
+    }
+    memset(thread_ids, 0, sizeof thread_ids);
+    thread_count = 1;
+    me()->tid = my_pid;
+    return 1;
+}
+static void thread_note(int tid, int there)
+{
+    for (int i = 0; i < 512; i++) if (there ? __sync_bool_compare_and_swap(&thread_ids[i], 0, tid) : __sync_bool_compare_and_swap(&thread_ids[i], tid, 0)) return;
+}
 /* Replace the running program. Returns a negative Linux error while the old program is
  * still whole; otherwise does not return. */
 static long lx_exec(const char *path, char *const *argv, char *const *envp)
@@ -1987,7 +2085,6 @@ static long lx_exec(const char *path, char *const *argv, char *const *envp)
     char host[PATHN], seen[PATHN], first[256], *script_argv[3] = {NULL, NULL, NULL};
     int script_args = 0;
     if (!path) return -14;
-    if (thread_count > 1) { if (trace) say("[lxrun: a program with several threads cannot be replaced yet]\n"); return -11; }
     if (strlen(path) >= PATHN) return -36;
     strcpy(seen, path);
     plan.fd = plan.loader_fd = -1;
@@ -2083,6 +2180,9 @@ static long lx_exec(const char *path, char *const *argv, char *const *envp)
     uint64_t aux[][2] = {{3, 0}, {4, sizeof(struct elf_segment)}, {5, 0}, {6, 4096}, {7, 0}, {8, 0}, {9, 0}, {11, 0}, {12, 0}, {13, 0}, {14, 0},
                          {15, platform}, {16, 0x178bfbff}, {17, 100}, {23, 0}, {25, (uint64_t)random_bytes}, {31, execfn}, {0, 0}};
     for (unsigned i = 0; i < sizeof aux / sizeof *aux; i++) { *p++ = aux[i][0]; *p++ = aux[i][1]; }
+    if (thread_count > 1 && !threads_stop()) { munmap(stack, STACK_SIZE); close(plan.fd); if (plan.loader_fd >= 0) close(plan.loader_fd); return -11; }
+    process_named(seen, sp + 1, at);
+    if (process) process->threads = 1;
     plan.stack = stack; plan.sp = sp;
     strcpy(plan.path, seen);
     fflush(NULL);
@@ -2435,8 +2535,8 @@ static long wait_status(int status)
 static long lx_fcntl(int fd, int command, uint64_t argument)
 {
     if (fd >= 0 && fd < 8 && fd_gone[fd]) return -9;
-    if (fd_kind(fd) == FD_TIMER && command == 4) { timers[fd].no_wait = (argument & 0x800) != 0; return 0; } /* F_SETFL: whether reads wait is kept here (a kqueue may not keep it) */
-    if (fd_kind(fd) == FD_TIMER && command == 3) return timers[fd].no_wait ? 0x800 | 2 : 2;
+    if ((fd_kind(fd) == FD_TIMER || fd_kind(fd) == FD_SIGNAL) && command == 4) { timers[fd].no_wait = (argument & 0x800) != 0; return 0; } /* F_SETFL: whether reads wait is kept here (a kqueue may not keep it) */
+    if ((fd_kind(fd) == FD_TIMER || fd_kind(fd) == FD_SIGNAL) && command == 3) return timers[fd].no_wait ? 0x800 | 2 : 2;
     switch (command) {
     case 0: case 1030: { int made = fcntl(fd, F_DUPFD, (int)argument); /* the PS5 has no one-step close-on-exec form */
         for (int v = (int)argument; made >= 0 && v < 8 && v < made; v++) /* a lower number the program closed, at or above the one asked for */
@@ -2470,10 +2570,122 @@ static void lx_exit(int code)
         write(exit_log, line, (size_t)size);
     }
     slaves_leave();
+    if (process) process->pid = 0;
     terminal_end();
     set_fs(host_fs);
     fflush(NULL);
     _exit(code);
+}
+/* ---- /proc (the text is made in procfs.h) */
+static long lx_open(int dirfd, const char *path, int flags, int mode);
+static const char *proc_link(const char *path);
+/* What a PS5 path names, if it is under the root folder's /proc. */
+static enum proc_node proc_node(const char *host, int *pid, int *number)
+{
+    if (!root_len || strncmp(host, root, root_len) != 0 || strncmp(host + root_len, "/proc", 5) != 0) return PROC_NONE;
+    enum proc_node node = proc_parse(host + root_len, my_pid, pid, number);
+    if (*pid && *pid != my_pid) { struct process *p = process_find(*pid); if (!p || !process_there(p) || node == PROC_FDS || node == PROC_FD) return PROC_NONE; }
+    if (node == PROC_FD && (*number >= 700 || fcntl(*number, F_GETFD) < 0)) return PROC_NONE; /* from 700 up they are the runner's own */
+    return node;
+}
+/* The PS5's own record of a process: state, CPU time, memory. */
+static void proc_measure(int pid, struct proc_facts *facts)
+{
+    static uint8_t record[4096];
+    int name[4] = {1, 14, 1, pid}; /* KERN_PROC_PID */
+    size_t size = sizeof record;
+    facts->state = 'S';
+    if (sys6(202, (long)name, 4, (long)record, (long)&size, 0, 0) < 0 || size < 467) return;
+    uint64_t used, pages;
+    memcpy(&pages, record + 264, 8); memcpy(&used, record + 328, 8); /* the places src/platform/system_info.hpp gives */
+    facts->state = record[388] == 2 ? 'R' : record[388] == 4 ? 'T' : record[388] == 5 ? 'Z' : 'S';
+    facts->used = used / 10000; facts->resident = pages * HOST_PAGE;
+}
+static void proc_learn(const struct process *p, struct proc_facts *facts)
+{
+    memset(facts, 0, sizeof *facts);
+    facts->pid = p->pid; facts->threads = p->threads > 0 ? p->threads : 1; facts->started = p->started;
+    struct process *parent = process_find(p->parent);
+    facts->parent = parent && process_there(parent) ? p->parent : p == processes ? 0 : 1;
+    facts->group = getpgid(p->pid); facts->session = getsid(p->pid);
+    facts->terminal = p->terminal > 0 ? 0x8800 + p->terminal : p->terminal == 0 ? 0x500 : 0;
+    facts->foreground = p->terminal >= 0 && terminals ? terminals[p->terminal].foreground : -1;
+    memcpy(facts->name, p->name, sizeof facts->name); facts->name[15] = 0;
+    memcpy(facts->command, p->command, sizeof facts->command); facts->command_size = p->command_size;
+    proc_measure(p->pid, facts);
+}
+/* A file is written out whole when it is opened, to a file with no name, so that reading
+ * from any place in it works. -1000: not something made here, open it as usual. */
+static long proc_open(const char *seen_path, const char *host, int flags)
+{
+    static char text[4096];
+    int pid, number;
+    enum proc_node node = proc_node(host, &pid, &number);
+    if (proc_is_folder(node)) { /* any real folder will do: its entries come from proc_folder */
+        char folder[PATHN];
+        snprintf(folder, sizeof folder, "%s/proc", root);
+        if (flags & 3) return -21;
+        long fd = raw(sys6(499, AT_FDCWD, (long)folder, open_flags(flags), 0, 0, 0));
+        if (fd >= 0) { fd_mark((int)fd, FD_PLAIN); folder_forget((int)fd); fd_path_set((int)fd, seen_path); fd = settle((int)fd); }
+        return fd;
+    }
+    if (proc_is_link(node)) {
+        const char *target = proc_link(seen_path);
+        if (flags & 0x20000) return -40;
+        if (target && target[0] == '/') { char copy[PATHN]; snprintf(copy, sizeof copy, "%s", target); return lx_open(-100, copy, flags, 0); }
+        if (node != PROC_FD) return -2;
+        int made = dup(number); /* a pipe or a socket: the same one again */
+        if (made < 0) return -lx_errno(errno);
+        fd_mark(made, fd_kind(number)); fd_copy(made, number); folder_forget(made); fd_path_set(made, NULL);
+        return settle(made);
+    }
+    if (flags & 3) return -13;
+    struct proc_facts facts;
+    struct proc_system system = {0};
+    struct process *p = pid ? process_find(pid) : NULL;
+    if (p) proc_learn(p, &facts);
+    system.uptime = hundredths(); system.total = 8ull << 30; system.available = 4ull << 30; system.now = time(NULL);
+    if (node == PROC_LOADAVG || node == PROC_SYSTEM) for (int i = 0; processes && i < PROCESSES; i++) {
+        if (!process_there(&processes[i])) continue;
+        struct proc_facts one;
+        proc_learn(&processes[i], &one);
+        system.processes++; system.running += one.state == 'R'; system.used += one.used;
+    }
+    size_t size = proc_text(node, p ? &facts : NULL, &system, text, sizeof text);
+    static unsigned made_so_far;
+    char name[80];
+    mkdir("/system_tmp/lxrun", 0700);
+    snprintf(name, sizeof name, "/system_tmp/lxrun/proc-%d-%u", my_pid, made_so_far++);
+    int fd = open(name, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -lx_errno(errno);
+    unlink(name);
+    if (write(fd, text, size) != (ssize_t)size || lseek(fd, 0, SEEK_SET) != 0) { close(fd); return -5; }
+    fd_mark(fd, FD_PLAIN); folder_forget(fd); fd_path_set(fd, seen_path);
+    if (flags & 0x80000) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return settle(fd);
+}
+static int proc_folder(const char *path, uint8_t *out, size_t room)
+{
+    char host[PATHN], number[16];
+    int pid, unused;
+    size_t used = 0;
+    if (snprintf(host, sizeof host, "%s%s", root, path) >= (int)sizeof host) return 0;
+    enum proc_node node = proc_node(host, &pid, &unused);
+    const char *names = node == PROC_ROOT ? proc_root_names : node == PROC_PROCESS ? proc_process_names : node == PROC_SYS_KERNEL ? proc_kernel_names : node == PROC_SYS ? "kernel\0" : "";
+    for (const char *name = names; *name; name += strlen(name) + 1) used += proc_entry(out + used, room - used, name, node == PROC_SYS ? DT_DIR : DT_UNKNOWN);
+    if (node == PROC_ROOT) {
+        used += proc_entry(out + used, room - used, "self", DT_DIR); used += proc_entry(out + used, room - used, "sys", DT_DIR);
+        for (int i = 0; processes && i < PROCESSES; i++) if (process_there(&processes[i])) { snprintf(number, sizeof number, "%d", processes[i].pid); used += proc_entry(out + used, room - used, number, DT_DIR); }
+    }
+    if (node == PROC_PROCESS && pid == my_pid) used += proc_entry(out + used, room - used, "fd", DT_DIR);
+    if (node == PROC_FDS) for (int fd = 0; fd < 700 && fd <= fd_high; fd++) if (!(fd < 8 && fd_gone[fd]) && fcntl(fd, F_GETFD) >= 0) { snprintf(number, sizeof number, "%d", fd); used += proc_entry(out + used, room - used, number, DT_LNK); }
+    return (int)used;
+}
+static void proc_stat(struct lx_stat *out, enum proc_node node, int pid)
+{
+    memset(out, 0, sizeof *out);
+    out->mode = proc_is_folder(node) ? 040555 : proc_is_link(node) ? 0120777 : 0100444;
+    out->nlink = 1; out->blksize = 4096; out->dev = 4; out->ino = 5000 + (uint64_t)pid * 64 + (uint64_t)node;
 }
 static long lx_open(int dirfd, const char *path, int flags, int mode)
 {
@@ -2512,6 +2724,7 @@ static long lx_open(int dirfd, const char *path, int flags, int mode)
         }
         r = resolve(from, host, !(flags & 0x20000), seen);
         if (r) return r;
+        if (proc_node(host, &(int){0}, &(int){0}) > PROC_NONE) { long made = proc_open(seen, host, flags); if (made != -1000) return made; }
         if (flags & 0x20000) { struct stat st; if (lstat(host, &st) == 0 && link_shaped(&st)) return flags & 0x200000 ? -22 : -40; } /* O_NOFOLLOW on a link */
         use = AT_FDCWD;
     } else {
@@ -2525,11 +2738,29 @@ static long lx_open(int dirfd, const char *path, int flags, int mode)
 }
 /* The links under /proc that say what a process is and what its descriptors are (there is no
  * /proc; these few are asked for by name: a C library finds a terminal's name this way). */
+static const char *proc_link_fd(const char *path);
 static const char *proc_link(const char *path)
 {
     static char name[PATHN];
     if (!path) return NULL;
     if (!strcmp(path, "/proc/self/exe")) return exe_path;
+    if (root_len && !strncmp(path, "/proc/", 6)) {
+        int pid, number;
+        enum proc_node node = proc_parse(path, my_pid, &pid, &number);
+        if (!strcmp(path, "/proc/self")) { snprintf(name, sizeof name, "%d", my_pid); return name; }
+        struct process *p = pid ? process_find(pid) : NULL;
+        if (p && !process_there(p)) p = NULL;
+        if (node == PROC_EXE) return pid == my_pid ? exe_path : p ? p->exe : NULL;
+        if (node == PROC_CWD) return pid == my_pid ? gcwd : NULL;
+        if (node == PROC_TOP) return p ? "/" : NULL;
+        if (node == PROC_FD && pid == my_pid) { char own[64]; snprintf(own, sizeof own, "/proc/self/fd/%d", number); return proc_link_fd(own); }
+        if (node != PROC_NONE) return NULL;
+    }
+    return proc_link_fd(path);
+}
+static const char *proc_link_fd(const char *path)
+{
+    static char name[PATHN];
     if (strncmp(path, "/proc/self/fd/", 14) != 0 && strncmp(path, "/dev/fd/", 8) != 0) return NULL;
     int fd = atoi(strrchr(path, '/') + 1);
     if (fd < 0 || fd >= 1024 || fcntl(fd, F_GETFD) < 0) return NULL;
@@ -2546,9 +2777,9 @@ static void pts_stat(struct lx_stat *out, int number)
 }
 static void device_stat(struct lx_stat *out, int kind)
 {
-    static const uint16_t numbers[] = {0, 0x500, 0x502, 0, 0, 0x103, 0x105, 0x109}; /* tty 5:0, ptmx 5:2, (a timer), (netlink), null 1:3, zero 1:5, urandom 1:9 */
+    static const uint16_t numbers[] = {0, 0x500, 0x502, 0, 0, 0, 0x103, 0x105, 0x109}; /* tty 5:0, ptmx 5:2, (a timer), (netlink), (signals), null 1:3, zero 1:5, urandom 1:9 */
     memset(out, 0, sizeof *out);
-    out->mode = 020666; out->nlink = 1; out->rdev = kind < 8 ? numbers[kind] : 0; out->ino = 100 + (uint64_t)kind; out->blksize = 4096; out->dev = 5;
+    out->mode = 020666; out->nlink = 1; out->rdev = kind < 9 ? numbers[kind] : 0; out->ino = 100 + (uint64_t)kind; out->blksize = 4096; out->dev = 5;
 }
 static long lx_stat_at(int dirfd, const char *path, struct lx_stat *out, int flags)
 {
@@ -2570,6 +2801,12 @@ static long lx_stat_at(int dirfd, const char *path, struct lx_stat *out, int fla
     } else {
         long r = at_path(dirfd, path, host, !(flags & 0x100), &use);
         if (r) return r;
+        { int pid, number; enum proc_node node = proc_node(host, &pid, &number);
+          if (node != PROC_NONE && proc_is_link(node) && !(flags & 0x100)) { const char *target = proc_link(host + root_len);
+              if (target && target[0] == '/') { char copy[PATHN]; snprintf(copy, sizeof copy, "%s", target); return lx_stat_at(-100, copy, out, flags); }
+              if (node == PROC_FD) return lx_stat_at(number, "", out, 0x1000); }
+          else if (node != PROC_NONE) { proc_stat(out, node, pid); return 0; }
+          if (node != PROC_NONE) { proc_stat(out, node, pid); return 0; } }
         r = sys6(493, use, (long)host, (long)&st, flags & 0x100 ? AT_SYMLINK_NOFOLLOW : 0, 0, 0);
         if (r < 0) return raw(r);
     }
@@ -2595,6 +2832,8 @@ static long two_paths(long number, int fd1, const char *one, int fd2, const char
 static long root_access(int dirfd, const char *host, int mode)
 {
     struct stat st;
+    int pid, number;
+    if (proc_node(host, &pid, &number) != PROC_NONE) return mode & 2 ? -13 : 0;
     long r = sys6(493, dirfd, (long)host, (long)&st, 0, 0, 0);
     if (r < 0) return raw(r);
     if ((mode & 1) && S_ISREG(st.st_mode) && !(st.st_mode & 0111)) return -13;
@@ -2648,8 +2887,10 @@ static long lx_epoll_ctl(int epfd, int op, int fd, const struct lx_epoll_event *
     }
     return failed;
 }
+static uint64_t now_ns(int realtime);
 static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long timeout_ms)
 {
+    uint64_t began = now_ns(0);
     struct kevent11 got[64];
     struct timespec wait = {timeout_ms / 1000, (timeout_ms % 1000) * 1000000};
     static uint16_t watching[1024]; /* per epoll descriptor: the signal queue it watches, plus one */
@@ -2676,7 +2917,12 @@ static long lx_epoll_wait(int epfd, struct lx_epoll_event *out, int room, long t
         if (same >= 0) out[same].events |= events;
         else { out[made].events = events; out[made].data = got[i].udata; made++; }
     }
-    if (interrupted && signal_woke() && !made) return -4; /* nothing else to report: "interrupted", and the signal is seen to on the way out */
+    if (interrupted && signal_woke() && !made && !signal_ready()) { /* one the program holds back: not its business yet */
+        if (timeout_ms < 0) return lx_epoll_wait(epfd, out, room, timeout_ms);
+        uint64_t gone = (now_ns(0) - began) / 1000000;
+        return lx_epoll_wait(epfd, out, room, (uint64_t)timeout_ms > gone ? timeout_ms - (long)gone : 0);
+    }
+    if (interrupted && !made) return -4; /* nothing else to report: "interrupted", and the signal is seen to on the way out */
     return made;
 }
 /* A timer descriptor (timerfd): a kqueue holding one timer. Reading it gives how many times
@@ -2724,6 +2970,123 @@ static long lx_timer_read(int fd, uint8_t *bytes, size_t size)
     memcpy(bytes, &times, 8);
     return 8;
 }
+/* A signal descriptor (signalfd): a kqueue that notes when one of its signals is sent, which
+ * makes it readable. The signals themselves are held back by the program and taken here. */
+static uint64_t signal_sets[1024];
+static long lx_signal_make(int fd, uint64_t set, int flags)
+{
+    set &= ~((1ull << 8) | (1ull << 18));
+    if (fd == -1) {
+        long made = lx_kqueue(flags & 0x80000, FD_SIGNAL);
+        if (made < 0) return made;
+        fd = (int)made;
+        timers[fd].no_wait = (flags & 0x800) != 0;
+        signal_sets[fd] = 0;
+    } else if (fd_kind(fd) != FD_SIGNAL) return -22;
+    for (int lx = 1; lx < 32; lx++) {
+        uint64_t bit = 1ull << (lx - 1);
+        if (!to_bsd[lx] || ours(to_bsd[lx]) || !((set ^ signal_sets[fd]) & bit)) continue;
+        struct kevent11 change = {to_bsd[lx], -6, set & bit ? 0x0001 : 0x0002, 0, 0, 0};
+        sys6(363, fd, (long)&change, 1, 0, 0, 0);
+        if ((set & bit) && !(signals_read & bit)) { signals_read |= bit; sync_action(lx); }
+    }
+    signal_sets[fd] = set;
+    struct kevent11 nudge = {1, -11, 0x0001 | 0x0020, 0x01000000, 0, 0}; /* EVFILT_USER, triggered: one may be waiting already */
+    sys6(363, fd, (long)&nudge, 1, 0, 0, 0);
+    return fd;
+}
+static int signal_take(uint64_t set, uint8_t *info) /* one that has arrived, described as Linux does (128 bytes); 0 if none */
+{
+    uint32_t want[4];
+    uint8_t theirs[128] = {0};
+    struct timespec none = {0, 0};
+    plain_mask(set, want);
+    long got = want[0] ? sys6(345, (long)want, (long)theirs, (long)&none, 0, 0, 0) : 0;
+    int lx = got > 0 && got < 32 ? to_linux[got] : 0;
+    if (!lx) { uint64_t kept = waiting & set; if (!kept) return 0; lx = __builtin_ctzll(kept) + 1; } /* already collected (see collect) */
+    waiting &= ~(1ull << (lx - 1));
+    memset(info, 0, 128);
+    memcpy(info, &lx, 4);
+    if (got > 0) { memcpy(info + 8, theirs + 8, 4); memcpy(info + 12, theirs + 12, 4); memcpy(info + 40, theirs + 20, 4); } /* code, sender, status */
+    return lx;
+}
+static long lx_signal_read(int fd, uint8_t *bytes, size_t size)
+{
+    if (size < 128) return -22;
+    for (;;) {
+        struct kevent11 got[32];
+        struct timespec none = {0, 0};
+        size_t used = 0;
+        sys6(363, fd, 0, 0, (long)got, 32, (long)&none); /* what it noted so far is seen to now */
+        while (used + 128 <= size && signal_take(signal_sets[fd], bytes + used)) used += 128;
+        if (used) {
+            struct kevent11 nudge = {1, -11, 0x0001 | 0x0020, 0x01000000, 0, 0};
+            if (used + 128 > size) sys6(363, fd, (long)&nudge, 1, 0, 0, 0); /* there may be more: still readable */
+            return (long)used;
+        }
+        if (timers[fd].no_wait) return -11;
+        long r = sys6(363, fd, 0, 0, (long)got, 32, 0);
+        if (r < 0) return -lx_errno((int)-r);
+    }
+}
+/* poll, and select on top of it. Two event bits mean something else on the PS5. A signal the
+ * program handles ends the wait (see signal_wake); one it holds back does not. */
+static long lx_poll(struct pollfd *fds, uint64_t count, int wait)
+{
+    struct pollfd all[1025]; /* not shared: several threads may be here at once */
+    uint64_t until = wait > 0 ? now_ns(0) + (uint64_t)wait * 1000000 : 0;
+    if (count > 1024) return -22;
+    for (;;) {
+        int signals = signal_wake();
+        for (uint64_t i = 0; i < count; i++) { all[i] = fds[i]; all[i].revents = 0; all[i].events = (short)((fds[i].events & 0x00ff) | (fds[i].events & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
+        if (signals >= 0) { if (signal_ready()) return -4; all[count] = (struct pollfd){signals, POLLIN, 0}; }
+        int ready = poll(all, (nfds_t)count + (signals >= 0), wait);
+        if (ready < 0) return -lx_errno(errno);
+        if (ready > 0 && signals >= 0 && all[count].revents) {
+            ready--;
+            if (signal_woke() && !ready) {
+                if (signal_ready()) return -4;
+                if (wait > 0) { uint64_t now = now_ns(0); wait = until > now ? (int)((until - now + 999999) / 1000000) : 0; }
+                if (wait) continue;
+            }
+        }
+        for (uint64_t i = 0; i < count; i++) { fds[i].revents = all[i].revents; if ((fds[i].events & 0x100) && (all[i].revents & POLLOUT)) fds[i].revents |= 0x100; }
+        return ready;
+    }
+}
+static long lx_select(int count, uint64_t *reads, uint64_t *writes, uint64_t *others, int wait)
+{
+    struct pollfd fds[1024];
+    int used = 0;
+    long ready = 0;
+    if (count < 0) return -22;
+    if (count > 1024) count = 1024;
+#define IN(set, fd) ((set) && ((set)[(fd) / 64] >> ((fd) % 64) & 1))
+    for (int fd = 0; fd < count; fd++) {
+        int events = (IN(reads, fd) ? POLLIN : 0) | (IN(writes, fd) ? POLLOUT : 0) | (IN(others, fd) ? POLLPRI : 0);
+        if (events) fds[used++] = (struct pollfd){fd, (short)events, 0};
+        if (events && IN(writes, fd) && fd_kind(fd) >= FD_NULL && fd_kind(fd) != FD_EVENT) wait = 0; /* always ready to be written to */
+    }
+#undef IN
+    long r = lx_poll(fds, (uint64_t)used, wait);
+    if (r < 0) return r;
+    for (int i = 0; i < used; i++) if (fds[i].revents & POLLNVAL) return -9;
+    int words = (count + 63) / 64;
+    uint64_t *sets[3] = {reads, writes, others};
+    for (int i = 0; i < used; i++) if (fd_kind(fds[i].fd) >= FD_NULL && fd_kind(fds[i].fd) != FD_EVENT) fds[i].revents |= fds[i].events & (POLLIN | POLLOUT);
+    static const short means[3] = {POLLIN | POLLHUP | POLLERR, POLLOUT | POLLERR, POLLPRI}, asks[3] = {POLLIN, POLLOUT, POLLPRI};
+    for (int k = 0; k < 3; k++) if (sets[k]) {
+        memset(sets[k], 0, (size_t)words * 8);
+        for (int i = 0; i < used; i++) if ((fds[i].events & asks[k]) && (fds[i].revents & means[k])) { sets[k][fds[i].fd / 64] |= 1ull << (fds[i].fd % 64); ready++; }
+    }
+    return ready;
+}
+static int wait_ms(int64_t seconds, int64_t rest, int64_t per_ms) /* rounded up: a short wait is still a wait */
+{
+    if (seconds < 0 || rest < 0) return 0;
+    if (seconds > 2000000) return 2000000000;
+    return (int)(seconds * 1000 + (rest + per_ms - 1) / per_ms);
+}
 static long lx_event_make(int flags)
 {
     int ends[2];
@@ -2761,6 +3124,7 @@ static long lx_read(int fd, uint8_t *bytes, size_t size)
     switch (fd_kind(fd)) {
     case FD_EVENT: return lx_event_read(fd, bytes, size);
     case FD_TIMER: return lx_timer_read(fd, bytes, size);
+    case FD_SIGNAL: return lx_signal_read(fd, bytes, size);
     case FD_NULL: return 0;
     case FD_ZERO: memset(bytes, 0, size); return (long)size;
     case FD_RANDOM: for (size_t i = 0; i < size; i++) bytes[i] = (uint8_t)arc4random(); return (long)size;
@@ -2809,6 +3173,8 @@ static void thread_end(void)
         sys6(454, (long)thread->clear_tid, 3, 0x7fffffff, 0, 0, 0);
         sys6(454, (long)thread->clear_tid, 16, 0x7fffffff, 0, 0, 0);
     }
+    thread_note(thread->host_tid, 0);
+    if (process) __sync_fetch_and_sub(&process->threads, 1);
     __sync_fetch_and_sub(&thread_count, 1);
     if (thread == &first_thread) for (;;) { struct timespec nap = {3600, 0}; nanosleep(&nap, NULL); } /* its stack is the process's: it just stops */
     pthread_exit(NULL);
@@ -2843,24 +3209,10 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
             return 0; }
         if (fstat((int)a, &st)) return -lx_errno(errno); put_stat((void *)b, &st); return 0;
     case 262: return lx_stat_at((int)a, (const char *)b, (void *)c, (int)d);
-    case 7: case 271: { /* poll, ppoll: two event bits mean something else on the PS5 */
-        struct pollfd *fds = (struct pollfd *)a;
-        const int64_t *t = (const int64_t *)c;
-        int wait = n == 7 ? (int)c : t ? (int)(t[0] * 1000 + t[1] / 1000000) : -1;
-        struct pollfd all[1025]; /* not shared: several threads may be here at once */
-        int signals = signal_wake();
-        if (b > 1024) return -22;
-        for (uint64_t i = 0; i < b; i++) { all[i] = fds[i]; all[i].events = (short)((fds[i].events & 0x00ff) | (fds[i].events & 0x100 ? POLLOUT : 0)); } /* POLLWRNORM as POLLOUT; POLLRDHUP not asked */
-        if (signals >= 0) all[b] = (struct pollfd){signals, POLLIN, 0}; /* one more: "a signal was sent" (see signal_wake) */
-        int ready = poll(all, (nfds_t)b + (signals >= 0), wait), failed = errno;
-        if (ready > 0 && signals >= 0 && all[b].revents) { ready--; if (signal_woke() && !ready) { ready = -1; failed = EINTR; } }
-        for (uint64_t i = 0; i < b; i++) { fds[i].revents = all[i].revents; if ((fds[i].events & 0x100) && (all[i].revents & POLLOUT)) fds[i].revents |= 0x100; }
-        errno = failed;
-        return result(ready); }
-    case 23: return result(select((int)a, (fd_set *)b, (fd_set *)c, (fd_set *)d, (struct timeval *)e));
-    case 270: { const int64_t *t = (const int64_t *)e; struct timeval tv; /* pselect6 */
-        if (t) { tv.tv_sec = t[0]; tv.tv_usec = t[1] / 1000; }
-        return result(select((int)a, (fd_set *)b, (fd_set *)c, (fd_set *)d, t ? &tv : NULL)); }
+    case 7: return lx_poll((struct pollfd *)a, b, (int)c);
+    case 271: { const int64_t *t = (const int64_t *)c; return lx_poll((struct pollfd *)a, b, t ? wait_ms(t[0], t[1], 1000000) : -1); } /* ppoll */
+    case 23: { const int64_t *t = (const int64_t *)e; return lx_select((int)a, (uint64_t *)b, (uint64_t *)c, (uint64_t *)d, t ? wait_ms(t[0], t[1], 1000) : -1); }
+    case 270: { const int64_t *t = (const int64_t *)e; return lx_select((int)a, (uint64_t *)b, (uint64_t *)c, (uint64_t *)d, t ? wait_ms(t[0], t[1], 1000000) : -1); } /* pselect6 */
     case 8: folder_forget((int)a); return result(lseek((int)a, (off_t)b, (int)c));
     case 9: return lx_mmap(a, b, (int)c, (int)d, (int)e, (int64_t)f);
     case 10: return lx_mprotect(a, b, (int)c);
@@ -2948,6 +3300,8 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         return made; }
     case 286: return lx_timer_set((int)a, (int)b, (const int64_t *)c, (int64_t *)d); /* timerfd_settime */
     case 287: return lx_timer_set((int)a, 0, NULL, (int64_t *)b);                    /* timerfd_gettime */
+    case 282: return lx_signal_make((int)a, *(const uint64_t *)b, 0);            /* signalfd */
+    case 289: return lx_signal_make((int)a, *(const uint64_t *)b, (int)d);       /* signalfd4 */
     case 284: return lx_event_make(0);       /* eventfd */
     case 290: return lx_event_make((int)b);  /* eventfd2 */
     case 32: { int made = dup((int)a);
@@ -3104,7 +3458,7 @@ static long do_syscall(long n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, u
         ngroups = (int)a; memcpy(groups, (void *)b, sizeof *groups * a); return 0;
     case 109: return result(setpgid((pid_t)a, (pid_t)b));
     case 111: return getpgrp();
-    case 112: { long made = result(setsid()); if (made >= 0) my_terminal = -1; return made; } /* a new session has no terminal yet */
+    case 112: { long made = result(setsid()); if (made >= 0) { my_terminal = -1; if (process) process->terminal = -1; } return made; } /* a new session has no terminal yet */
     case 121: return result(getpgid((pid_t)a));
     case 124: return result(getsid((pid_t)a));
     case 132: case 235: case 280: case 261: return 0; /* utime, utimes, utimensat, futimesat: accepted, times unchanged */
@@ -3148,7 +3502,9 @@ static void *thread_begin(void *argument)
     set_gs(thread);
     thread->host = get_fs();
     sys3(432, &tid, 0, 0); /* thr_self */
-    thread->tid = (int)tid;
+    thread->tid = thread->host_tid = (int)tid;
+    thread_note(thread->host_tid, 1);
+    if (process) __sync_fetch_and_add(&process->threads, 1);
     if (thread->set_parent) *(int *)thread->set_parent = thread->tid;
     if (thread->set_child) *(int *)thread->set_child = thread->tid;
     set_blocked(thread->mask);
@@ -3172,6 +3528,7 @@ static long lx_thread(uint64_t flags, uint64_t stack, int *parent_tid, int *chil
     thread->set_child = flags & 0x01000000 ? (uint64_t)child_tid : 0;
     thread->clear_tid = flags & 0x00200000 ? (uint64_t)child_tid : 0;
     thread->stack_top = (uint8_t *)thread + THREAD_ROOM - 64;
+    if (!me()->host_tid) { long own = 0; sys3(432, &own, 0, 0); me()->host_tid = (int)own; thread_note((int)own, 1); }
     threads_started = 1;
     __sync_fetch_and_add(&thread_count, 1);
     if (pthread_attr_init(&attributes) != 0 || pthread_attr_setstack(&attributes, (uint8_t *)thread + 0x4000, THREAD_ROOM - 0x4000) != 0 ||
@@ -3205,9 +3562,10 @@ static long lx_fork(uint64_t flags, uint64_t stack, int *parent_tid, int *child_
     }
     if (pid == 0) {
         set_gs(thread); /* the child is this thread alone */
-        tables_busy = 0; thread_count = 1; thread->tid = getpid();
+        tables_busy = 0; thread_count = 1; thread->tid = getpid(); thread->host_tid = 0; memset(thread_ids, 0, sizeof thread_ids);
+        process_forked(before);
         slaves_forked(getpid());
-        for (int fd = 0; fd <= fd_high && fd < 1024; fd++) if (fd_kinds[fd] == FD_TIMER) fd_kinds[fd] = FD_PLAIN; /* a kqueue is not handed down: those numbers are free here */
+        for (int fd = 0; fd <= fd_high && fd < 1024; fd++) if (fd_kinds[fd] == FD_TIMER || fd_kinds[fd] == FD_SIGNAL) fd_kinds[fd] = FD_PLAIN; /* a kqueue is not handed down: those numbers are free here */
         is_top = 0; group_leader = 0; my_pid = getpid(); waiting = 0;
         /* from here on this process collects its signals itself (see collect) */
         collected_signals = 1; caught_bsd = 0;
@@ -3247,11 +3605,25 @@ static void step(uint64_t *context, uint64_t again)
     case 57: case 58: answer = lx_fork(0, 0, NULL, NULL, 0, context); break;
     case 56: answer = lx_fork(a, b, (int *)c, (int *)d, e, context); break;
     case 435: answer = -38; break; /* clone3: the C library then uses clone */
-    case 59: answer = lx_exec((const char *)a, (char *const *)b, (char *const *)c); break;
+    case 59: lock_tables(); answer = lx_exec((const char *)a, (char *const *)b, (char *const *)c); unlock_tables(); break;
     default: {
         static const uint8_t may_wait[] = {0, 1, 7, 17, 18, 19, 20, 23, 35, 42, 43, 44, 45, 46, 47, 61, 62, 200, 202, 230, 232, 234};
         int waits = number == 281 || number == 441 || number == 270 || number == 271 || number == 288 || number == 295 || number == 296 || number == 299 || number == 307 || number == 60 || number == 231;
         for (unsigned i = 0; i < sizeof may_wait && !waits; i++) waits = number == may_wait[i];
+        /* pselect6, ppoll, epoll_pwait(2): a signal mask for the length of the wait */
+        const uint64_t *mask = number == 270 ? (f ? *(const uint64_t *const *)f : NULL) : number == 271 ? (const uint64_t *)d : number == 281 || number == 441 ? (const uint64_t *)e : NULL;
+        if (mask) {
+            uint64_t before = blocked;
+            set_blocked(*mask);
+            signal_wake(); /* watching before looking, so that none falls between */
+            lx = next_waiting(1);
+            answer = lx ? -4 : do_syscall(number, a, b, c, d, e, f);
+            if (!lx) lx = next_waiting(1);
+            if (trace > 1) say(" = %ld]\n", answer);
+            context[R_RAX] = (uint64_t)answer;
+            if (lx) deliver(lx, context, fpu_state, before); else set_blocked(before);
+            return;
+        }
         if (!waits) lock_tables();
         answer = do_syscall(number, a, b, c, d, e, f);
         if (!waits) unlock_tables();
@@ -3607,6 +3979,77 @@ static int install_root(const char *what, const char *folder)
     return unpack_failures ? 1 : 0;
 }
 
+/* -L FOLDER: the systems in it, one a line, with what each says it is and the room it takes. */
+static uint64_t folder_size(const char *path)
+{
+    uint64_t total = 0;
+    struct stat st;
+    DIR *folder = opendir(path);
+    for (struct dirent *entry; folder && (entry = readdir(folder));) {
+        char inside[PATHN];
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") || snprintf(inside, sizeof inside, "%s/%s", path, entry->d_name) >= (int)sizeof inside || lstat(inside, &st) != 0) continue;
+        total += S_ISDIR(st.st_mode) ? folder_size(inside) : (uint64_t)st.st_blocks * 512;
+    }
+    if (folder) closedir(folder);
+    return total;
+}
+static int list_roots(const char *parent)
+{
+    int found = 0;
+    DIR *folder = opendir(parent);
+    for (struct dirent *entry; folder && (entry = readdir(folder));) {
+        char path[PATHN], text[2048] = "", label[80] = "";
+        struct stat st;
+        if (entry->d_name[0] == '.' || snprintf(path, sizeof path, "%s/%s", parent, entry->d_name) >= (int)sizeof path - 32 || lstat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        for (int at = 0; at < 2 && !label[0]; at++) { /* /etc/os-release is a link to the other in most systems, and links are files here */
+            char file[PATHN + 32];
+            snprintf(file, sizeof file, "%s%s", path, at ? "/etc/os-release" : "/usr/lib/os-release");
+            int fd = open(file, O_RDONLY);
+            ssize_t got = fd < 0 ? 0 : read(fd, text, sizeof text - 1);
+            if (fd >= 0) close(fd);
+            text[got > 0 ? got : 0] = 0;
+            char *name = strstr(text, "PRETTY_NAME=");
+            if (name) { name += 12; if (*name == '"') name++; snprintf(label, sizeof label, "%.*s", (int)strcspn(name, "\"\n"), name); }
+        }
+        if (!found++) printf("%-17s%9s  %s\n", "NAME", "SIZE", "SYSTEM");
+        printf("%-17s%6llu MB  %s\n", entry->d_name, (unsigned long long)(folder_size(path) >> 20), label[0] ? label : "(incomplete)");
+        fflush(stdout);
+    }
+    if (folder) closedir(folder);
+    if (!found) printf("No Linux system is installed. Get one with: lx --install\n");
+    return 0;
+}
+/* -R FOLDER: remove a system. Only one directly inside /data/ps5term/native, never through a
+ * link, and never into another file system. */
+static unsigned removed, not_removed;
+static void remove_inside(const char *path, dev_t device)
+{
+    struct stat st;
+    DIR *folder = opendir(path);
+    if (!folder) { chmod(path, 0700); folder = opendir(path); }
+    for (struct dirent *entry; folder && (entry = readdir(folder));) {
+        char inside[PATHN];
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (snprintf(inside, sizeof inside, "%s/%s", path, entry->d_name) >= (int)sizeof inside || lstat(inside, &st) != 0 || st.st_dev != device) { not_removed++; continue; }
+        if (S_ISDIR(st.st_mode)) { remove_inside(inside, device); if (rmdir(inside) != 0) not_removed++; }
+        else if (unlink(inside) != 0) not_removed++; else removed++;
+    }
+    if (folder) closedir(folder);
+}
+static int remove_root(const char *path)
+{
+    static const char parent[] = "/data/ps5term/native/";
+    struct stat st;
+    const char *name = path + sizeof parent - 1;
+    if (strncmp(path, parent, sizeof parent - 1) != 0 || !*name || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(name)) { printf("lxrun: only a system in %s can be removed\n", parent); return 2; }
+    if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode)) { printf("lxrun: %s: no such system\n", name); return 1; }
+    printf("Removing %s\n", name); fflush(stdout);
+    for (int pass = 0; pass < 3; pass++) { not_removed = 0; remove_inside(path, st.st_dev); if (!not_removed) break; } /* again: a folder read while it shrinks can skip entries */
+    if (rmdir(path) != 0) { printf("%u files removed, but not all of %s: %s\n", removed, path, strerror(errno)); return 1; }
+    printf("%s is removed: %u files\n", name, removed);
+    return 0;
+}
+
 /* For -d: a handler that ends the process with a status that says it ran. */
 static void diag_exit(int sig, void *info, uint64_t *context) { (void)sig; (void)info; (void)context; _exit(42); }
 /* -d FOLDER: what this console lets a loader-started program do, tried in FOLDER. */
@@ -3783,6 +4226,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[arg], "-s")) collected_signals = 1; /* the first process, too, collects its signals itself */
         else if (!strcmp(argv[arg], "-i") && arg + 2 < argc) return install_root(argv[arg + 1], argv[arg + 2]);
+        else if ((!strcmp(argv[arg], "-L") || !strcmp(argv[arg], "-R")) && arg + 1 < argc) { int status = argv[arg][1] == 'L' ? list_roots(argv[arg + 1]) : remove_root(argv[arg + 1]); fflush(NULL); return status; }
         else if (!strcmp(argv[arg], "-k") && arg + 1 < argc) { /* end processes of ours that are stuck on a core they may not use */
             uint64_t cores[2] = {0, 0};
             sys6(487, 3, 1, -1, 16, (long)cores, 0);
@@ -3827,6 +4271,8 @@ int main(int argc, char **argv)
     group_leader = setpgid(0, 0) == 0 || getpgrp() == my_pid;
     if (trace) say("[lxrun: process %d, group leader %d]\n", my_pid, group_leader);
     terminal_start();
+    process_start();
+    if (process) process->terminal = my_terminal;
     if (trace) say("[lxrun: terminal %s]\n", terminal ? "kept in memory" : "none");
     char *shell[] = {"/bin/sh", "-l", NULL};
     char **program = arg < argc ? argv + arg : shell;
@@ -3839,6 +4285,7 @@ int main(int argc, char **argv)
         static const char *const devices[] = {"null", "zero", "urandom", "random", "tty"}; /* names to list; opening them is answered here */
         for (unsigned i = 0; i < 5; i++) { snprintf(here, sizeof here, "%s/dev/%s", root, devices[i]); int fd = open(here, O_WRONLY | O_CREAT, 0666); if (fd >= 0) close(fd); }
         snprintf(here, sizeof here, "%s/tmp", root); mkdir(here, 0777);
+        snprintf(here, sizeof here, "%s/proc", root); mkdir(here, 0755);
         if (arg >= argc) { snprintf(here, sizeof here, "%s/root", root); if (chdir(here) != 0) chdir(root); }
         if (getcwd(here, sizeof here)) to_guest(here, gcwd);
         static char pwd[PATHN + 8];

@@ -136,6 +136,7 @@ constexpr Rect label_rect(int x, int y, std::size_t chars, unsigned scale) noexc
 enum class MenuItem
 {
     none = -1,
+    tools,
     copy,
     paste,
     select_all,
@@ -154,11 +155,13 @@ enum class MenuItem
 };
 // No pointer tables in constant data: the native converter cannot place a
 // .data.rel.ro section (see tools/build.sh), so labels come from a switch.
-constexpr std::size_t menu_items = 15;
+constexpr std::size_t menu_items = 16;
 constexpr std::string_view menu_label(MenuItem item) noexcept
 {
     switch (item)
     {
+    case MenuItem::tools:
+        return N_("Tools");
     case MenuItem::copy:
         return N_("Copy");
     case MenuItem::paste:
@@ -210,6 +213,15 @@ constexpr Rect commands_row(unsigned row) noexcept
 constexpr Rect commands_remove(unsigned row) noexcept
 {
     return {commands_panel.x + commands_panel.w - 216, commands_row(row).y, 200, 36};
+}
+
+// Tools panel (actions menu > Tools): two lines a row, then the hints.
+constexpr std::size_t tools_rows = 9;
+constexpr Rect tools_panel{360, 150, 1200, 56 + 9 * 62 + 72};
+constexpr Rect tools_row(unsigned row) noexcept
+{
+    return {tools_panel.x + 16, tools_panel.y + 56 + static_cast<int>(row) * 62, tools_panel.w - 32,
+            56};
 }
 
 // Wheel: 3 lines per notch, a page (12 lines) per notch with Shift. Positive
@@ -409,11 +421,12 @@ constexpr Rect tab_button(unsigned index) noexcept
 {
     return {64 + static_cast<int>(index) * 150, 148, 142, 44};
 }
-constexpr Rect split_button{340, 52, 330, 40}, focus_pane_button{340, 96, 330, 36};
-constexpr Rect new_tab_button{700, 60, 210, 44}, close_tab_button{930, 60, 210, 44};
+// The top bar: two rows of buttons on shared baselines, then the tabs' row.
+constexpr Rect tools_button{340, 52, 330, 36}, split_button{340, 94, 330, 36};
+constexpr Rect new_tab_button{700, 52, 210, 36}, close_tab_button{930, 52, 210, 36};
 constexpr Rect keyboard_button{700, 148, 210, 44}, reconnect_button{930, 148, 210, 44},
     interrupt_button{1160, 148, 210, 44};
-constexpr Rect settings_label = label_rect(1480, 166, 18, 1);
+constexpr Rect settings_label = label_rect(1480, 156, 18, 1);
 constexpr Rect osk_shift = label_rect(1180, 610, 8, 1), osk_delete = label_rect(1268, 610, 13, 1),
                osk_run = label_rect(1396, 610, 6, 1);
 MainButton main_button_at(int px, int py, bool keyboard) noexcept;
