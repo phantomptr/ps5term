@@ -54,6 +54,7 @@ void on_raw_keyboard(std::uint32_t mods, const std::uint16_t *keys, int count, b
 void App::welcome() noexcept
 {
     text_style_ = settings_.text_style();
+    load_keys();
     i18n::select(settings_.language(), i18n::system_language());
     sync_terminal_size();
     ssh_enabled_ = settings_.ssh_enabled();
@@ -130,6 +131,13 @@ void App::key(Key k, char ch) noexcept
             open_settings();
         return;
     }
+    if (k == Key::captured && !(settings_open_ && keys_open_))
+        return; // Nothing waits for it any more.
+    if (settings_open_ && keys_open_)
+    {
+        keys_key(k, ch);
+        return;
+    }
     if (settings_open_ && environments_open_)
     {
         environments_key(k, ch);
@@ -180,7 +188,7 @@ void App::key(Key k, char ch) noexcept
             ui::SettingsButton::expand_storage, ui::SettingsButton::text_size,
             ui::SettingsButton::environments,   ui::SettingsButton::back,
             ui::SettingsButton::about,          ui::SettingsButton::language,
-            ui::SettingsButton::theme};
+            ui::SettingsButton::theme,          ui::SettingsButton::keys};
         if (k == Key::tab || k == Key::down || k == Key::backtab || k == Key::up)
         {
             move_settings_focus((k == Key::backtab || k == Key::up) ? -1 : 1);
@@ -255,7 +263,7 @@ void App::key(Key k, char ch) noexcept
         if (index < 4 && (!index || tabs_[index - 1]))
             switch_tab(index);
         else
-            tab_notice_ = trc("No such tab; New tab is Ctrl+Shift+T");
+            tab_notice_ = N_("No such tab; New tab is Ctrl+Shift+T");
         return;
     }
     if (k == Key::select_text)
@@ -549,6 +557,7 @@ void App::key(Key k, char ch) noexcept
     case Key::go_tab:
     case Key::saved_commands:
     case Key::tools:
+    case Key::captured:
     case Key::insert: // no insert mode in the built-in line editor
         break;
     case Key::search:
@@ -585,6 +594,8 @@ void App::tick(std::uint64_t now) noexcept
     }
     tick_session();
     tick_tools();
+    if (keys_waiting_ && now >= keys_until_)
+        stop_waiting(); // Nothing was pressed: as it was.
     const auto primary_before = model_.history_end();
     connection_.tick(model_, now);
     if (active_tab_ && primary_scroll_ && model_.history_end() > primary_before)
@@ -659,6 +670,7 @@ void App::tick(std::uint64_t now) noexcept
     tick_diagnostics(now, active_connection().connected(), ssh_enabled_);
     research_.tick(model(), now);
     input_.raw_keyboard = on_raw_keyboard;
+    input_.repeat_button = keys_.button(KeyBindings::Role::erase);
     input_.tick(now, on_key);
     keyboard_mods_ = input_.modifiers();
     MouseSample samples[16];
@@ -774,6 +786,11 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
             open_settings();
         return;
     }
+    if (settings_open_ && keys_open_)
+    {
+        keys_controller(p);
+        return;
+    }
     if (settings_open_ && environments_open_)
     {
         environments_controller(p);
@@ -842,6 +859,12 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
         }
         return;
     }
+    // In the terminal every button is what the user made it (Settings > Keys and buttons);
+    // selecting and searching keep the usual ones, as lists do.
+    if (output_selection_ || search_open_)
+        p = (p & ~0x0002U) | (keys_.translate(p) & 0x0002U);
+    else
+        p = keys_.translate(p);
     if (p & 0x0002) // L3: same actions menu as the keyboard and mouse.
     {
         output_selection_ = false;
@@ -1013,6 +1036,8 @@ void App::draw(ps5::demo::Canvas &c) noexcept
         draw_password(c);
     else if (settings_open_ && about_open_)
         draw_about(c);
+    else if (settings_open_ && keys_open_)
+        draw_keys(c);
     else if (settings_open_ && environments_open_)
         draw_environments(c);
     else if (settings_open_)
@@ -1060,8 +1085,8 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     // Labels name the keys of the input in use; in a Linux program F-keys are its own.
     const bool program_keys = program_owns_function_keys();
     label_button(c, ui::keyboard_button,
-                 pick(program_keys ? tr("Keyboard (Ctrl+Shift+K)") : tr("Keyboard (F4)"),
-                      tr("Keyboard"), tr("Keyboard (Triangle)")),
+                 pick(program_keys ? hint(N_("Keyboard (Ctrl+Shift+K)")) : tr("Keyboard (F4)"),
+                      tr("Keyboard"), hint(N_("Keyboard (Triangle)"))),
                  1, keyboard_ ? cyan : muted);
     label_button(c, ui::reconnect_button,
                  pick(program_keys ? tr("Reconnect") : tr("Reconnect (F5)"), tr("Reconnect"),
@@ -1073,8 +1098,8 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     if (hover(ui::settings_label))
         c.rectangle(1472, 148, 160, 24, hover_bg);
     c.text(1480, 156,
-           pick(program_keys ? tr("Settings (Ctrl+Shift+S)") : tr("Settings (F6)"), tr("Settings"),
-                tr("Settings (Options)")),
+           pick(program_keys ? hint(N_("Settings (Ctrl+Shift+S)")) : tr("Settings (F6)"),
+                tr("Settings"), tr("Settings (Options)")),
            1, hover(ui::settings_label) ? text : muted);
     c.rectangle(64, 202, 1792, keyboard_ ? 420 : 626, surface);
     if (split_)
@@ -1170,9 +1195,11 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     if (output_selection_)
         c.text(
             84, 951,
-            pick(tr("Select: arrows/PgUp/PgDn move; Space starts here; Enter copies; Esc cancels"),
-                 tr("Select: drag with the mouse, or arrows; Enter copies; Esc cancels"),
-                 tr("Select: D-pad/L1/R1 move; Square starts here; Cross copies; Circle cancels")),
+            pick(
+                tr("Select: arrows/PgUp/PgDn move; Space starts here; Enter copies; Esc cancels"),
+                tr("Select: drag with the mouse, or arrows; Enter copies; Esc cancels"),
+                hint(N_(
+                    "Select: D-pad/L1/R1 move; Square starts here; Cross copies; Circle cancels"))),
             1, cyan);
     else if (now_ < reconnect_armed_until_)
         c.text(
@@ -1182,27 +1209,29 @@ void App::draw_terminal(ps5::demo::Canvas &c) noexcept
     else
         c.text(84, 951, tr(active_connection().status()), 1,
                active_connection().connected() ? cyan : muted);
-    c.text(
-        84, 987,
-        pick(
-            program_keys ? tr("Enter Run   Ctrl+C Interrupt   Shift+F10 Actions   Ctrl+Shift+K "
-                              "Keyboard   Ctrl+Shift+S Settings")
-                         : tr("Enter Run   Ctrl+C Interrupt   Shift+F10 Actions   F4 Keyboard   "
-                              "F5 Reconnect   F6 Settings"),
-            tr("Click a button; right-click for Copy / Paste / Select / Find / tabs"),
-            tr("Triangle Keyboard   R2 Run   L2+Circle Interrupt   L3 Actions   Options Settings")),
-        2, muted);
-    c.text(84, 1023,
+    c.text(84, 987,
            pick(program_keys
-                    ? tr("F1-F12 go to the program. Ctrl+Shift+Space select, Ctrl+Shift+V paste, "
-                         "Ctrl+Shift+F find, Ctrl+Shift+T/W/1-4 tabs, Shift+PgUp/PgDn scroll back.")
-                    : tr("Ctrl+Shift+Space select text, Ctrl+Shift+V paste, Ctrl+Shift+F find, "
-                         "Ctrl+Shift+T/W/1-4 tabs, PgUp/PgDn scroll back."),
-                tr("Drag to select, middle-click to paste, wheel to scroll (Shift for pages). In "
-                   "programs that use the mouse, hold Shift or use Select text from the menu."),
-                tr("Keyboard: D-pad moves, Cross types, R3 Shift, Square Backspace; last row has "
-                   "F1-F10, Del, Ins. Keyboard closed: D-pad scrolls.")),
-           1, muted);
+                    ? hint(N_("Enter Run   Ctrl+C Interrupt   Shift+F10 Actions   Ctrl+Shift+K "
+                              "Keyboard   Ctrl+Shift+S Settings"))
+                    : hint(N_("Enter Run   Ctrl+C Interrupt   Shift+F10 Actions   F4 Keyboard   "
+                              "F5 Reconnect   F6 Settings")),
+                tr("Click a button; right-click for Copy / Paste / Select / Find / tabs"),
+                hint(N_("Triangle Keyboard   R2 Run   L2+Circle Interrupt   L3 Actions   Options "
+                        "Settings"))),
+           2, muted);
+    c.text(
+        84, 1023,
+        pick(program_keys
+                 ? hint(N_(
+                       "F1-F12 go to the program. Ctrl+Shift+Space select, Ctrl+Shift+V paste, "
+                       "Ctrl+Shift+F find, Ctrl+Shift+T/W/1-4 tabs, Shift+PgUp/PgDn scroll back."))
+                 : hint(N_("Ctrl+Shift+Space select text, Ctrl+Shift+V paste, Ctrl+Shift+F find, "
+                           "Ctrl+Shift+T/W/1-4 tabs, PgUp/PgDn scroll back.")),
+             tr("Drag to select, middle-click to paste, wheel to scroll (Shift for pages). In "
+                "programs that use the mouse, hold Shift or use Select text from the menu."),
+             hint(N_("Keyboard: D-pad moves, Cross types, R3 Shift, Square Backspace; last row has "
+                     "F1-F10, Del, Ins. Keyboard closed: D-pad scrolls."))),
+        1, muted);
 }
 void App::draw_output(ps5::demo::Canvas &c, unsigned index) noexcept
 {
@@ -1361,33 +1390,32 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
     c.clear(bg);
     c.text(84, 70, ">_", 3, cyan);
     c.text(174, 70, tr("PS5Term / Settings"), 3, text);
-    c.text(84, 140, tr("Optional services for your research workflow."), 2, muted);
-    c.rectangle(64, 208, 1792, 420, surface);
-    c.text(96, 246, tr("SSH SERVER"), 2, text);
+    c.rectangle(64, 132, 1792, 420, surface);
+    c.text(96, 170, tr("SSH SERVER"), 2, text);
     label_button(c, ui::ssh_retry, pick(tr("Retry SSH (F5)"), tr("Retry SSH"), tr("Retry SSH")), 1,
                  ssh_enabled_ ? text : muted);
-    c.rectangle(1580, 234, 224, 52,
+    c.rectangle(1580, 158, 224, 52,
                 ssh_enabled_                                         ? cyan
                 : (hover(ui::ssh_switch) || focused(ui::ssh_switch)) ? hover_bg
                                                                      : edge);
-    c.text(1630, 252, ssh_enabled_ ? tr("ON") : tr("OFF"), 2, ssh_enabled_ ? bg : text);
+    c.text(1630, 176, ssh_enabled_ ? tr("ON") : tr("OFF"), 2, ssh_enabled_ ? bg : text);
 #if defined(PS5TERM_OWNED_SSH)
 #if defined(PS5TERM_OWNED_SFTP)
-    c.text(96, 296,
+    c.text(96, 220,
            tr("App-owned SSH and SFTP. ps5term@ is the built-in shell; linux@ opens a real Linux "
               "shell."),
            2, muted);
 #else
-    c.text(96, 296, tr("App-owned SSH. Basic commands; full shell and SFTP are in development."), 2,
+    c.text(96, 220, tr("App-owned SSH. Basic commands; full shell and SFTP are in development."), 2,
            muted);
 #endif
     constexpr const char *ssh_user = "ps5term";
 #else
-    c.text(96, 296, tr("Connect from your computer. Run commands and transfer files with SFTP."), 2,
+    c.text(96, 220, tr("Connect from your computer. Run commands and transfer files with SFTP."), 2,
            muted);
     constexpr const char *ssh_user = "root";
 #endif
-    c.text(96, 340,
+    c.text(96, 264,
            settings_error_
                ? tr("Cannot save SSH setting. Check access to /data/ps5term.")
                : (ssh_enabled_ ? tr(ssh_.status()) : tr("Disabled. Activate Enable SSH to start.")),
@@ -1406,27 +1434,27 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
             std::snprintf(command.data(), command.size(), "ssh -p %u %s@%s", ssh_.port(), ssh_user,
                           host);
 #endif
-        c.text(96, 380, command.data(), 3, cyan);
+        c.text(96, 304, command.data(), 3, cyan);
 #if defined(PS5TERM_OWNED_SSH)
         if (Connection::linux_available())
         {
             i18n::format(command.data(), command.size(), trc("Linux shell: ssh -p %u linux@%s"),
                          ssh_.port(), host);
-            c.text(96, 466, command.data(), 2, text);
+            c.text(96, 390, command.data(), 2, text);
         }
 #if defined(PS5TERM_OWNED_SFTP)
         std::snprintf(command.data(), command.size(), "sftp -P %u %s@%s", ssh_.port(), ssh_user,
                       host);
-        c.text(96, 430, command.data(), 2, text);
+        c.text(96, 354, command.data(), 2, text);
 #else
-        c.text(96, 430, tr("Plain SSH: command ssh -T -p 2222 ps5term@<PS5-IP>"), 2, text);
+        c.text(96, 354, tr("Plain SSH: command ssh -T -p 2222 ps5term@<PS5-IP>"), 2, text);
 #endif
 #else
         if (ssh_.port() == 22)
             std::snprintf(command.data(), command.size(), "sftp root@%s", host);
         else
             std::snprintf(command.data(), command.size(), "sftp -P %u root@%s", ssh_.port(), host);
-        c.text(96, 430, command.data(), 2, text);
+        c.text(96, 354, command.data(), 2, text);
 #endif
     }
     if (ssh_enabled_ && ssh_.listening() && address_[0])
@@ -1449,14 +1477,14 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
         {
             constexpr int module = 8;
             const int side = (ssh_qr_.size + 2 * qr::quiet) * module;
-            draw_qr(c, ssh_qr_, 1804 - side, 306, module);
+            draw_qr(c, ssh_qr_, 1804 - side, 230, module);
             const auto caption = tr("Scan with a phone to connect");
             c.text(to_unsigned(1804 - static_cast<int>(i18n::cells(caption)) * 7),
-                   306 + to_unsigned(side) + 10, caption, 1, muted);
+                   230 + to_unsigned(side) + 10, caption, 1, muted);
         }
     }
     if (!(ssh_enabled_ && ssh_.listening()))
-        c.text(96, 380,
+        c.text(96, 304,
                ssh_enabled_ ? tr("SSH is enabled. Check the service status above.")
                             : tr("SSH is off. Your preference is saved on this console."),
                2, text);
@@ -1469,12 +1497,12 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                 Settings::read_ssh_password(password_cache_.data(), password_cache_.size());
             password_loaded_ = true;
         }
-        c.text(96, 502,
+        c.text(96, 430,
                password_available_ ? tr("Password:")
                                    : tr("Password unavailable. Enable SSH to create one."),
                2, muted);
         if (password_available_)
-            c.text(270, 502, slice(password_cache_.data(), 0, 94), 2, cyan);
+            c.text(270, 430, slice(password_cache_.data(), 0, 94), 2, cyan);
     }
     else
     {
@@ -1485,25 +1513,22 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                 wipe[i] = 0;
             password_loaded_ = false;
         }
-        c.text(96, 502,
+        c.text(96, 430,
                pick(tr("Password: hidden. Use Show password or F2."),
                     tr("Password: hidden. Click Show password."),
                     tr("Password: hidden. Triangle shows it.")),
                2, muted);
     }
 #if defined(PS5TERM_OWNED_SSH)
-    c.text(96, 538, tr("Public keys: /data/ps5term/ssh/authorized_keys"), 2, muted);
-    c.text(96, 574, tr("Over SSH: ssh-key-add <public-key> / ssh-key-remove <public-key>"), 2,
-           muted);
+    c.text(96, 516, tr("Public keys: /data/ps5term/ssh/authorized_keys"), 2, muted);
 
 #else
-    c.text(96, 538, tr("Public keys: /data/ps5sshd/authorized_keys"), 2, muted);
-    c.text(96, 574, tr("Tools: /data/ps5sshd/bin"), 2, muted);
+    c.text(96, 516, tr("Public keys: /data/ps5sshd/authorized_keys"), 2, muted);
 
 #endif
     const bool linux = connection_.environment() == Connection::Environment::linux_guest;
-    c.rectangle(64, 644, 1792, 204, surface);
-    c.text(96, 668, tr("LINUX SUBSYSTEM / EXPERIMENTAL"), 2, text);
+    c.rectangle(64, 568, 1792, 204, surface);
+    c.text(96, 592, tr("LINUX SUBSYSTEM / EXPERIMENTAL"), 2, text);
     label_button(c, ui::linux_switch,
                  !Connection::linux_available() ? tr("Unavailable in this build")
                  : linux                        ? tr("Stop Linux / return to PS5")
@@ -1516,10 +1541,10 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                                        : tr("PS5 files in /mnt/ps5: /data"),
                      2, host_mount_whole_ ? palette[1] : cyan);
     if (host_mount_error_)
-        c.text(96, 772, tr("Cannot save the /mnt/ps5 choice. Check access to /data/ps5term."), 2,
+        c.text(96, 696, tr("Cannot save the /mnt/ps5 choice. Check access to /data/ps5term."), 2,
                palette[1]);
     else if (shares && host_mount_whole_)
-        c.text(96, 772,
+        c.text(96, 696,
                linux ? tr("/ takes effect at the next Linux start. Linux root can then change or "
                           "delete whatever this app can reach.")
                      : tr("/ lets Linux root change or delete whatever this app can reach, except "
@@ -1527,7 +1552,7 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                2, palette[1]);
     else
         c.text(
-            96, 772,
+            96, 696,
             platform::LinuxSubsystem::network_available()
                 ? tr("Outbound IPv4 NAT: eth0 by DHCP, DNS 1.1.1.1 or "
                      "/data/ps5term/linux/resolver. "
@@ -1553,9 +1578,9 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
             trc("SSH link to Linux failed (%s). Stop Linux and start it again for linux@."), why);
     label_button(c, ui::environments_button, tr("Linux environments and storage..."), 2, cyan);
     if (storage_label[0])
-        c.text(1300, 720, storage_label, 2, cyan);
+        c.text(1300, 644, storage_label, 2, cyan);
     const bool armed = now_ < armed_until_;
-    c.text(96, 808,
+    c.text(96, 732,
            armed && armed_button_ == ui::SettingsButton::toggle_linux
                ? tr("Press Stop Linux again to stop: Linux shells and linux@ SSH sessions end.")
            : storage_result_[0]       ? storage_result_
@@ -1563,13 +1588,16 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
            : linux                    ? tr(connection_.status())
                                       : tr("Linux stopped. Disk backup: linux/data.ext2.backup"),
            2, armed ? amber : muted);
-    // Mouse pointer speed (D-pad / arrow keys, or click - and +).
-    c.rectangle(64, 864, 1792, 56, surface);
+    // Looks and input: two rows on the same columns. The D-pad and the arrow keys change the
+    // mouse speed from anywhere on this screen.
+    c.rectangle(64, 788, 1792, 180, surface);
+    c.text(96, 808, tr("LOOKS AND INPUT"), 2, text);
     label_button(c, ui::text_size_button,
                  text_style_ == 1   ? tr("Text: small")
                  : text_style_ == 2 ? tr("Text: normal")
                                     : tr("Text: large"),
-                 1, cyan);
+                 2, cyan);
+    label_button(c, ui::keys_button, tr("Keys and buttons..."), 2, cyan);
     {
         // Auto follows the console's language; the name is always in its own language.
         char language[96], choice[64];
@@ -1581,18 +1609,18 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
             std::snprintf(choice, sizeof choice, "%.*s", static_cast<int>(current.size()),
                           current.data());
         i18n::format(language, sizeof language, trc("Language: %s"), choice);
-        label_button(c, ui::language_button, language, 1, cyan);
+        label_button(c, ui::language_button, language, 2, cyan);
         char theme[64];
         const auto name = tr(theme_name(current_theme()));
         char name_text[48];
         std::snprintf(name_text, sizeof name_text, "%.*s", static_cast<int>(name.size()),
                       name.data());
         i18n::format(theme, sizeof theme, trc("Theme: %s"), name_text);
-        label_button(c, ui::theme_button, theme, 1, cyan);
+        label_button(c, ui::theme_button, theme, 2, cyan);
     }
-    c.text(96, 882, tr("MOUSE SPEED"), 2, text);
+    c.text(96, 912, tr("Mouse speed"), 2, cyan);
     c.text(
-        316, 886,
+        to_unsigned(ui::settings_columns[1] + 8), 916,
         pick(tr("Left / Right to change"), tr("Click - or +"), tr("D-pad Left / Right to change")),
         1, muted);
     char speed[16];
@@ -1605,19 +1633,18 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
         c.text(to_unsigned(r.x + 28), to_unsigned(r.y + 14), r.x == ui::speed_up_rect.x ? "+" : "-",
                2, text);
     }
-    c.text(1544, 882, speed, 2, cyan);
-    label_button(c, ui::help_toggle, tr("Enable / disable SSH"), 2, cyan);
+    c.text(446, 912, speed, 2, cyan);
     label_button(c, ui::help_password,
                  pick(tr("Show / hide password (F2)"), tr("Show / hide password"),
                       tr("Show / hide password (Triangle)")),
-                 2, muted);
+                 2, cyan);
 #if defined(PS5TERM_OWNED_SSH)
     label_button(
         c, ui::help_retry,
         pick(tr("Change password (F3)"), tr("Change password"), tr("Change password (Square)")), 2,
         cyan);
     if (*password_result_)
-        c.text(1040, 980, password_result_, 2, cyan);
+        c.text(1216, 470, password_result_, 1, cyan);
 #else
     label_button(c, ui::help_retry, tr("Retry SSH (F5)"), 2, muted);
 #endif
@@ -1916,6 +1943,13 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
             close_search();
         else if (settings_open_ && about_open_)
             about_open_ = false;
+        else if (settings_open_ && keys_open_)
+        {
+            if (keys_waiting_)
+                stop_waiting();
+            else
+                close_keys();
+        }
         else if (settings_open_ && environments_open_)
             environments_open_ = false;
         else if (settings_open_)
@@ -2193,6 +2227,11 @@ void App::settings_click() noexcept
             about_open_ = false;
         return;
     }
+    if (keys_open_)
+    {
+        keys_click();
+        return;
+    }
     if (environments_open_)
     {
         environments_click();
@@ -2232,6 +2271,8 @@ void App::settings_action(ui::SettingsButton button) noexcept
         settings_focus_ = 12;
     else if (button == ui::SettingsButton::language)
         settings_focus_ = 13;
+    else if (button == ui::SettingsButton::keys)
+        settings_focus_ = 15;
     switch (button)
     {
     case ui::SettingsButton::restart_ssh:
@@ -2268,6 +2309,9 @@ void App::settings_action(ui::SettingsButton button) noexcept
         break;
     case ui::SettingsButton::theme:
         cycle_theme();
+        break;
+    case ui::SettingsButton::keys:
+        open_keys();
         break;
     case ui::SettingsButton::toggle_linux:
         // Stopping ends every Linux shell and SSH linux@ session: ask once more.
@@ -2594,6 +2638,7 @@ void App::open_settings() noexcept
     settings_open_ = true;
     about_open_ = false;
     environments_open_ = false;
+    close_keys();
     settings_focus_ = 0;
     host_mount_whole_ = active_connection().linux_mounts_whole_console();
     host_mount_error_ = false;
@@ -2608,6 +2653,7 @@ void App::close_settings() noexcept
     settings_open_ = false;
     about_open_ = false;
     environments_open_ = false;
+    close_keys();
     password_visible_ = false;
     password_entry_.cancel();
 }
@@ -2728,7 +2774,7 @@ void App::type_key(std::size_t index) noexcept
                 model().function_key(static_cast<unsigned>(index - 59),
                                      osk_modifiers_ | (shift_ ? T::shift : 0U));
             else
-                tab_notice_ = trc("F-keys go to Linux programs; the built-in shell has none");
+                tab_notice_ = N_("F-keys go to Linux programs; the built-in shell has none");
             osk_modifiers_ = 0;
         }
         break;
@@ -2771,7 +2817,7 @@ bool App::focused(const ui::Rect &r) const noexcept
                (password_focus_ == 2 && same(ui::osk_delete)) ||
                (password_focus_ == 3 && same(ui::osk_run)) ||
                (password_focus_ == 4 && same(ui::help_back));
-    return (settings_focus_ == 0 && (same(ui::ssh_switch) || same(ui::help_toggle))) ||
+    return (settings_focus_ == 0 && same(ui::ssh_switch)) ||
            (settings_focus_ == 1 && same(ui::help_password)) ||
            (settings_focus_ == 2 && same(ui::help_retry)) ||
            (settings_focus_ == 3 && same(ui::ssh_retry)) ||
@@ -2784,7 +2830,8 @@ bool App::focused(const ui::Rect &r) const noexcept
            (settings_focus_ == 11 && same(ui::help_back)) ||
            (settings_focus_ == 12 && same(ui::help_about)) ||
            (settings_focus_ == 13 && same(ui::language_button)) ||
-           (settings_focus_ == 14 && same(ui::theme_button));
+           (settings_focus_ == 14 && same(ui::theme_button)) ||
+           (settings_focus_ == 15 && same(ui::keys_button));
 }
 void App::label_button(ps5::demo::Canvas &c, const ui::Rect &r, std::string_view label,
                        unsigned scale, ps5::demo::Color color) noexcept
@@ -3165,7 +3212,7 @@ void App::toggle_split() noexcept
     {
         split_ = false;
         sync_terminal_size();
-        tab_notice_ = trc("Full-width view; both shells keep running");
+        tab_notice_ = N_("Full-width view; both shells keep running");
         return;
     }
     const auto first = active_tab_;
@@ -3189,14 +3236,14 @@ void App::toggle_split() noexcept
     split_ = true;
     switch_tab(second);
     sync_terminal_size();
-    tab_notice_ = trc("Input goes to the highlighted pane; focus with Ctrl+Shift+O or L3 Actions");
+    tab_notice_ = N_("Input goes to the highlighted pane; focus with Ctrl+Shift+O or L3 Actions");
 }
 void App::focus_other_pane() noexcept
 {
     if (split_)
         switch_tab(panes_[active_tab_ == panes_[0] ? 1 : 0]);
     else
-        tab_notice_ = trc("Split first to show two terminal panes");
+        tab_notice_ = N_("Split first to show two terminal panes");
 }
 int App::pane_width(unsigned index) const noexcept
 {
@@ -3208,7 +3255,7 @@ void App::move_divider(int left) noexcept
 {
     if (!split_)
     {
-        tab_notice_ = trc("Split first to show two terminal panes");
+        tab_notice_ = N_("Split first to show two terminal panes");
         return;
     }
     left = ui::split_clamp(left);
@@ -3216,7 +3263,7 @@ void App::move_divider(int left) noexcept
         return;
     split_left_ = left;
     sync_terminal_size(); // both panes' programs see their new width
-    tab_notice_ = trc("Divider moved; drag it, Ctrl+Shift+Left/Right, or L3 Actions");
+    tab_notice_ = N_("Divider moved; drag it, Ctrl+Shift+Left/Right, or L3 Actions");
 }
 bool App::focus_pointer_pane() noexcept
 {
@@ -3243,24 +3290,24 @@ bool App::new_tab(bool console) noexcept
                 : nullptr;
         if (peer && !peer->alive())
         {
-            tab_notice_ = trc("Linux is starting or stopped; retry New tab when ready");
+            tab_notice_ = N_("Linux is starting or stopped; retry New tab when ready");
             return false;
         }
         auto tab =
             std::unique_ptr<Tab>(new (std::nothrow) Tab(model().rows(), model().columns(), peer));
         if (!tab || !tab->model.healthy())
         {
-            tab_notice_ = trc("Cannot allocate a terminal tab");
+            tab_notice_ = N_("Cannot allocate a terminal tab");
             return false;
         }
         theme_model(tab->model);
         tabs_[i] = std::move(tab);
         switch_tab(i + 1);
         tab_notice_ =
-            trc("New tab uses the current shell type; Settings controls the shared Linux VM");
+            N_("New tab uses the current shell type; Settings controls the shared Linux VM");
         return true;
     }
-    tab_notice_ = trc("Four tabs maximum. Close a tab before opening another.");
+    tab_notice_ = N_("Four tabs maximum. Close a tab before opening another.");
     return false;
 }
 void App::switch_tab(unsigned index) noexcept
@@ -3311,7 +3358,7 @@ bool App::confirmed(ui::SettingsButton button) noexcept
 }
 void App::move_settings_focus(int direction) noexcept
 {
-    static constexpr unsigned order[] = {0, 3, 6, 7, 10, 13, 14, 9, 4, 5, 1, 2, 11, 12};
+    static constexpr unsigned order[] = {0, 3, 1, 2, 6, 7, 10, 13, 14, 9, 4, 5, 15, 11, 12};
     constexpr unsigned count = sizeof order / sizeof *order;
     unsigned at = 0;
     while (at < count && order[at] != settings_focus_)
@@ -3376,7 +3423,7 @@ void App::close_tab() noexcept
 {
     if (!active_tab_)
     {
-        tab_notice_ = trc("Primary tab owns the subsystem; use Settings to stop Linux");
+        tab_notice_ = N_("Primary tab owns the subsystem; use Settings to stop Linux");
         return;
     }
     const auto old = active_tab_;
@@ -3385,22 +3432,26 @@ void App::close_tab() noexcept
     switch_tab(survivor);
     tabs_[old - 1].reset();
     sync_terminal_size();
-    tab_notice_ = trc("Tab closed; other shells keep running");
+    tab_notice_ = N_("Tab closed; other shells keep running");
 }
 void App::draw_tabs(ps5::demo::Canvas &c) noexcept
 {
-    label_button(c, ui::split_button,
-                 split_ ? pick(tr("Unsplit (Ctrl+Shift+E)"), tr("Unsplit"), tr("Unsplit (L3 menu)"))
-                        : pick(tr("Split (Ctrl+Shift+E)"), tr("Split"), tr("Split (L3 menu)")),
-                 1, cyan);
+    label_button(
+        c, ui::split_button,
+        split_
+            ? pick(hint(N_("Unsplit (Ctrl+Shift+E)")), tr("Unsplit"), hint(N_("Unsplit (L3 menu)")))
+            : pick(hint(N_("Split (Ctrl+Shift+E)")), tr("Split"), hint(N_("Split (L3 menu)"))),
+        1, cyan);
     label_button(c, ui::tools_button,
-                 pick(tr("Tools (Ctrl+Shift+P)"), tr("Tools"), tr("Tools (L3 menu)")), 1, cyan);
-    label_button(c, ui::new_tab_button,
-                 pick(tr("New tab (Ctrl+Shift+T)"), tr("New tab"), tr("New tab (L3 menu)")), 1,
-                 cyan);
+                 pick(hint(N_("Tools (Ctrl+Shift+P)")), tr("Tools"), hint(N_("Tools (L3 menu)"))),
+                 1, cyan);
+    label_button(
+        c, ui::new_tab_button,
+        pick(hint(N_("New tab (Ctrl+Shift+T)")), tr("New tab"), hint(N_("New tab (L3 menu)"))), 1,
+        cyan);
     label_button(c, ui::close_tab_button,
-                 pick(tr("Close (Ctrl+Shift+W)"), tr("Close"), tr("Close (L3 menu)")), 1,
-                 active_tab_ ? cyan : muted);
+                 pick(hint(N_("Close (Ctrl+Shift+W)")), tr("Close"), hint(N_("Close (L3 menu)"))),
+                 1, active_tab_ ? cyan : muted);
     for (unsigned i = 0; i < 4; ++i)
     {
         if (i && !tabs_[i - 1])
@@ -3417,7 +3468,7 @@ void App::draw_tabs(ps5::demo::Canvas &c) noexcept
             c.rectangle(rect.x, rect.y, rect.w, rect.h, edge);
         label_button(c, rect, title, 1, i == active_tab_ ? cyan : muted);
     }
-    c.text(708, 102, tab_notice_, 1, muted);
+    c.text(708, 102, hint(tab_notice_), 1, muted);
 }
 
 // ---- Linux environments ----------------------------------------------------
@@ -3611,7 +3662,7 @@ bool App::open_environment_tab(LinuxEnvironment environment) noexcept
         return false;
     if (!peer->alive())
     {
-        tab_notice_ = trc("Linux is starting or stopped; retry New tab when ready");
+        tab_notice_ = N_("Linux is starting or stopped; retry New tab when ready");
         environment_say(tab_notice_, true);
         return false;
     }
@@ -3623,17 +3674,17 @@ bool App::open_environment_tab(LinuxEnvironment environment) noexcept
             model().rows(), model().columns(), peer, environment_open_command[index]));
         if (!tab || !tab->model.healthy())
         {
-            tab_notice_ = trc("Cannot allocate a terminal tab");
+            tab_notice_ = N_("Cannot allocate a terminal tab");
             environment_say(tab_notice_, true);
             return false;
         }
         theme_model(tab->model);
         tabs_[i] = std::move(tab);
         switch_tab(i + 1);
-        tab_notice_ = trc("exit leaves the environment; Reconnect opens it again");
+        tab_notice_ = N_("exit leaves the environment; Reconnect opens it again");
         return true;
     }
-    tab_notice_ = trc("Four tabs maximum. Close a tab before opening another.");
+    tab_notice_ = N_("Four tabs maximum. Close a tab before opening another.");
     environment_say(tab_notice_, true);
     return false;
 }

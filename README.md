@@ -82,6 +82,8 @@
 - **A QR code for your phone.** With SSH on, Settings shows a QR code of the SSH address:
   scan it with a phone and its SSH app opens the connection. `qr TEXT` in the built-in
   shell shows a code for any text or link.
+- **Your own keys.** Settings → Keys and buttons: choose an action, press its new key or
+  controller button. One that is taken swaps with it, and the hints on screen follow.
 - **Saved commands.** Keep the lines you run often and bring one back with a couple of
   presses instead of typing it: actions menu → Saved commands (Ctrl+Shift+M). They live in
   `/data/ps5term/commands`, one per line.
@@ -123,7 +125,7 @@ Host-rendered previews of the actual app scene (not console screenshots):
 <p align="center">
   <img src="docs/images/terminal.png" alt="The terminal" width="720" />
   <img src="docs/images/tools.png" alt="The Tools menu" width="720" />
-  <img src="docs/images/settings.png" alt="Settings" width="720" />
+  <img src="docs/images/keys.png" alt="Keys and buttons in Settings" width="720" />
   <img src="docs/images/about.png" alt="About" width="720" />
 </p>
 
@@ -167,6 +169,8 @@ Ghostty works with its default SSH features. In Warp, use `command ssh` for the
 [controls and limitations of Linux](docs/SUBSYSTEM.md).
 
 ## Controls
+
+These are the first ones; most can be changed in Settings → Keys and buttons.
 
 Keyboard: Shift+F10 (or the Menu key) opens the actions menu. Ctrl+Shift+S opens
 Settings, Ctrl+Shift+K the on-screen keyboard, Ctrl+Shift+Space selects text and

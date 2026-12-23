@@ -10,7 +10,7 @@ if [[ $(uname -s) == Darwin ]]; then link_flags=(-Wl,-dead_strip); fi
 cxx=${HOST_CXX:-clang++}
 flags=(-std=c++20 -Wall -Wextra -Werror -Isrc)
 # App sources beyond the long-standing list in the app test lines below.
-app_extra=(src/app_style.cpp src/app_commands.cpp src/app_tools.cpp src/saved_commands.cpp src/app_editing.cpp src/completion.cpp src/linux_bridge.cpp src/app_session.cpp)
+app_extra=(src/app_keys.cpp src/key_bindings.cpp src/keymap.cpp src/app_style.cpp src/app_commands.cpp src/app_tools.cpp src/saved_commands.cpp src/app_editing.cpp src/completion.cpp src/linux_bridge.cpp src/app_session.cpp)
 "$cxx" "${flags[@]}" -D__PROSPERO__ tests/terminal/test_pty_policy.cpp src/platform/pty_launcher.cpp -o "$output"/pty-policy
 "$cxx" "${flags[@]}" -DPS5TERM_LINUX_SUBSYSTEM -DPS5TERM_GUEST_MMAP_TEST -Ibackend/subsystem tests/terminal/test_linux_subsystem.cpp src/platform/linux_subsystem.cpp src/i18n.cpp src/platform/guest_agent.cpp -o "$output"/linux-loader
 "$cxx" "${flags[@]}" -DPS5TERM_LINUX_SUBSYSTEM -DPS5TERM_LINUX_PERSISTENCE -DPS5TERM_GUEST_MMAP_TEST -Ibackend/subsystem tests/terminal/test_linux_subsystem.cpp src/platform/linux_subsystem.cpp src/i18n.cpp src/platform/guest_agent.cpp src/platform/linux_data_disk.cpp -o "$output"/linux-loader-data
@@ -59,8 +59,10 @@ sh tests/guest/test-ps5-bridge.sh tooling/subsystem/guest/overlay/usr/bin/ps5 "$
 python3 tools/generate-wide-font.py --check
 "$cxx" "${flags[@]}" tests/terminal/test_linux_ports.cpp src/linux_ports.cpp src/small_file.cpp -o "$output"/linux-ports
 "$output"/linux-ports
-"$cxx" "${flags[@]}" tests/terminal/test_keymap.cpp src/keymap.cpp -o "$output"/keymap
+"$cxx" "${flags[@]}" tests/terminal/test_keymap.cpp src/keymap.cpp src/key_bindings.cpp src/small_file.cpp -o "$output"/keymap
 "$output"/keymap
+"$cxx" "${flags[@]}" tests/terminal/test_key_bindings.cpp src/keymap.cpp src/key_bindings.cpp src/small_file.cpp -o "$output"/key-bindings
+"$output"/key-bindings
 "$output"/system-info
 "$output"/filename-expansion
 "$output"/disk-usage

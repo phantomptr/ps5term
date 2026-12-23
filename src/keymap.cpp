@@ -18,14 +18,13 @@ char hid_character(unsigned k, unsigned mods, bool caps) noexcept
 // One USB HID key press to app keys. Host-testable: no PS5 calls here.
 void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexcept
 {
+    // The app's own shortcuts, which Settings can change, come first: they work everywhere, even
+    // where F-keys belong to a program.
+    if (bound_key(k, mods, cb))
+        return;
     if (k == 57)
     {
         caps_ = !caps_;
-        return;
-    }
-    if ((mods & 0x11) && (mods & 0x22) && (k == 8 || k == 18))
-    {
-        cb(k == 8 ? Key::toggle_split : Key::focus_pane, 0);
         return;
     }
     if ((mods & 0x11) && (mods & 0x22) && (k == 79 || k == 80))
@@ -33,28 +32,7 @@ void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexce
         cb(k == 80 ? Key::divider_left : Key::divider_right, 0);
         return;
     }
-    if ((mods & 0x11) && (mods & 0x22) && (k == 23 || k == 26))
-    {
-        cb(k == 23 ? Key::new_tab : Key::close_tab, 0);
-        return;
-    }
-    // App actions that work everywhere, even where F-keys belong to a program:
-    // Ctrl+Shift+S Settings, K on-screen keyboard, Space select text, 1-4 a tab.
-    if ((mods & 0x11) && (mods & 0x22) && (k == 22 || k == 14 || k == 44))
-    {
-        cb(k == 22 ? Key::settings : k == 14 ? Key::toggle_keyboard : Key::select_text, 0);
-        return;
-    }
-    if ((mods & 0x11) && (mods & 0x22) && k == 16) // M
-    {
-        cb(Key::saved_commands, 0);
-        return;
-    }
-    if ((mods & 0x11) && (mods & 0x22) && k == 19) // P
-    {
-        cb(Key::tools, 0);
-        return;
-    }
+    // Ctrl+Shift+1-4 shows that tab, always.
     if ((mods & 0x11) && (mods & 0x22) && k >= 30 && k <= 33)
     {
         cb(Key::go_tab, static_cast<char>(k - 30));
@@ -65,18 +43,7 @@ void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexce
         cb(k == 75 ? Key::previous_tab : Key::next_tab, 0);
         return;
     }
-    // Terminal clipboard: Ctrl+Shift+C/V (plain Ctrl+C stays interrupt),
-    // Ctrl+Insert copies and Shift+Insert pastes.
-    if ((mods & 0x11) && (mods & 0x22) && k == 9)
-    {
-        cb(Key::search, 0);
-        return;
-    }
-    if ((mods & 0x11) && (mods & 0x22) && (k == 6 || k == 25))
-    {
-        cb(k == 6 ? Key::copy : Key::paste, 0);
-        return;
-    }
+    // Ctrl+Insert copies and Shift+Insert pastes, besides the keys in key_bindings.cpp.
     if (k == 73 && (mods & (0x11 | 0x22)))
     {
         cb(mods & 0x11 ? Key::copy : Key::paste, 0);
@@ -111,8 +78,7 @@ void translate_key(unsigned k, unsigned mods, bool &caps_, KeyHandler cb) noexce
     // Arrows and page keys carry modifiers for programs: shift 1, alt 2, control 4.
     const char navigation = static_cast<char>(((mods & 0x22) ? 1 : 0) | ((mods & 0x44) ? 2 : 0) |
                                               ((mods & 0x11) ? 4 : 0));
-    // Shift+F10 and the Menu key open the actions menu (checked before F10 itself).
-    if (k == 101 || (k == 67 && (mods & 0x22) && !(mods & 0x55)))
+    if (k == 101) // the Menu key
     {
         cb(Key::menu, 0);
         return;

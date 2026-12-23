@@ -12,6 +12,7 @@ namespace term
 {
 struct AppTest
 {
+    static inline App *target = nullptr;
     static bool model_empty(const App &app)
     {
         for (int c = 0; c < app.model_.columns(); ++c)
@@ -273,11 +274,13 @@ struct AppTest
     {
         App app;
         app.key(Key::settings);
-        // Focus follows the screen top to bottom: SSH, Retry, then the Linux block.
-        app.key(Key::tab);
-        assert(app.settings_focus_ == 3);
-        app.key(Key::tab);
-        assert(app.settings_focus_ == 6);
+        // Focus follows the screen top to bottom: SSH, Retry, the password's two buttons, then
+        // the Linux block.
+        for (unsigned expected : {3U, 1U, 2U, 6U})
+        {
+            app.key(Key::tab);
+            assert(app.settings_focus_ == expected);
+        }
         app.key(Key::enter); // Unbundled host profile stays native, no misleading enabled state.
         assert(app.connection_.environment() == Connection::Environment::console);
         // The /mnt/ps5 choice is reachable from every input when it is shown, and
@@ -324,17 +327,17 @@ struct AppTest
         assert(app.grid().cell_width == 15 && app.grid().row_height == 30);
         app.controller(0x4000, 0x4000);
         assert(app.text_style_ == 1 && app.model_.columns() == 240 && app.model_.rows() == 36);
-        for (unsigned expected : {4U, 5U, 1U, 2U, 11U})
+        for (unsigned expected : {4U, 5U, 15U, 11U})
         {
             app.controller(0x0040, 0x0040);
             assert(app.settings_focus_ == expected);
         }
         app.controller(0x4000, 0x4000);
         assert(!app.settings_open_);
-        assert(ui::settings_button_at(1400, 670) == ui::SettingsButton::toggle_linux);
-        assert(ui::settings_button_at(800, 730) == ui::SettingsButton::environments);
+        assert(ui::settings_button_at(1400, 594) == ui::SettingsButton::toggle_linux);
+        assert(ui::settings_button_at(800, 654) == ui::SettingsButton::environments);
         assert(ui::settings_button_at(1400, 730) == ui::SettingsButton::none);
-        assert(ui::settings_button_at(300, 730) == ui::SettingsButton::toggle_host_mount);
+        assert(ui::settings_button_at(300, 654) == ui::SettingsButton::toggle_host_mount);
     }
     // Linux environments: focus skips what is not shown, every input acts and goes back, and
     // removing asks first. This host build has no Linux, so nothing really starts.
@@ -534,22 +537,24 @@ struct AppTest
         app.key(Key::enter);
         assert(app.ssh_enabled_ && app.settings_.ssh_enabled());
         std::uint64_t now = 10000000;
-        assert(ui::settings_button_at(1400, 250) == ui::SettingsButton::restart_ssh);
-        click(app, 1400, 250, now); // explicit SSH retry, distinct from local reconnect
+        assert(ui::settings_button_at(1400, 180) == ui::SettingsButton::restart_ssh);
+        click(app, 1400, 180, now); // explicit SSH retry, distinct from local reconnect
         assert(app.ssh_enabled_ && app.settings_focus_ == 3);
-        click(app, 1600, 250, now); // same setting with a mouse, no controller
+        click(app, 1600, 180, now); // same setting with a mouse, no controller
         assert(!app.ssh_enabled_ && !app.settings_.ssh_enabled());
         assert(rmdir(directory) == 0);
-        app.key(Key::backtab); // reverse wrap: About, Back, Change password, Show password
+        app.key(Key::backtab); // reverse wrap: About, and forward again to Show password
         assert(app.settings_focus_ == 12);
-        app.key(Key::backtab);
-        app.key(Key::backtab);
-        app.key(Key::backtab);
+        app.key(Key::tab);
+        app.key(Key::tab);
+        app.key(Key::tab);
         assert(app.settings_focus_ == 1);
         app.key(Key::enter);
         assert(app.password_visible_);
         app.key(Key::tab); // Change password
-        app.key(Key::tab); // Back
+        assert(app.settings_focus_ == 2);
+        while (app.settings_focus_ != 11)
+            app.key(Key::backtab); // Back
         app.key(Key::enter);
         assert(!app.settings_open_ && !app.password_visible_);
         app.key(Key::settings);
@@ -626,6 +631,145 @@ struct AppTest
         move_to(app, x, y, 0, now);
         button(app, which, now);
         button(app, 0, now);
+    }
+    // Settings > Keys and buttons, with each input alone; then the keys and hints follow.
+    static void keys_screen()
+    {
+        char pattern[] = "/tmp/ps5term-app-keys-XXXXXX";
+        const std::string root = mkdtemp(pattern), path = root + "/keys";
+        using Action = KeyBindings::Action;
+        using Role = KeyBindings::Role;
+        App app;
+        new (&app.keys_) KeyBindings(root.c_str(), path.c_str());
+        app.load_keys();
+        std::uint64_t now = 10000000;
+        app.now_ = now;
+        const auto on_key = [](Key k, char ch) { target->key(k, ch); };
+        target = &app;
+        const auto press = [&](unsigned usage, unsigned mods)
+        {
+            bool caps = false;
+            translate_key(usage, mods, caps, on_key);
+        };
+        assert(app.hint("Tools (Ctrl+Shift+P)") == "Tools (Ctrl+Shift+P)");
+        // Keyboard: Settings, the last control before Back, the first row, Ctrl+Alt+B.
+        app.last_input_ = App::InputKind::keyboard;
+        app.key(Key::settings);
+        app.settings_focus_ = 5;
+        press(43, 0);
+        assert(app.settings_focus_ == 15 && app.focused(ui::keys_button));
+        press(40, 0);
+        assert(app.keys_open_ && app.keys_focus_ == 0 && !app.keys_waiting_);
+        press(40, 0);
+        assert(app.keys_waiting_);
+        press(5, 0x05);
+        assert(!app.keys_waiting_ && !app.keys_problem_ && app.keys_changed_);
+        assert(app.keys_.chord(Action::tools) == (Chord{5, 5}));
+        // A key that cannot be used is refused and says why; Esc leaves things alone.
+        press(40, 0);
+        press(5, 0x01);
+        assert(app.keys_problem_ && app.keys_.chord(Action::tools) == (Chord{5, 5}));
+        press(40, 0);
+        press(41, 0);
+        assert(app.keys_open_ && !app.keys_waiting_);
+        // A key that is an app shortcut now is caught while waiting, not acted on.
+        press(81, 0);
+        press(40, 0);
+        press(22, 0x03);
+        assert(app.settings_open_ && app.keys_.chord(Action::saved_commands) == (Chord{22, 3}) &&
+               app.keys_.chord(Action::settings) == (Chord{16, 3}));
+        press(41, 0);
+        assert(app.settings_open_ && !app.keys_open_);
+        press(16, 0x03); // Settings' new key closes it, and the changed ones work.
+        assert(!app.settings_open_);
+        press(5, 0x05);
+        assert(app.tools_open_);
+        press(41, 0);
+        press(19, 0x03);
+        assert(!app.tools_open_);
+        assert(app.hint("Tools (Ctrl+Shift+P)") == "Tools (Ctrl+Alt+B)");
+        assert(app.hint("Settings (Ctrl+Shift+S)") == "Settings (Ctrl+Shift+M)");
+        // Languages with text drawn ahead of time: the word stays, the key follows.
+        i18n::set_run_directory("assets/i18n");
+        for (unsigned language = i18n::english; language < i18n::count(); ++language)
+        {
+            i18n::select(language);
+            const auto text = app.hint("Tools (Ctrl+Shift+P)");
+            assert(text.find("Ctrl+Alt+B") != std::string_view::npos &&
+                   text.find("Ctrl+Shift+P") == std::string_view::npos);
+        }
+        i18n::select(i18n::english);
+        // Controller: the button list first; Run on Triangle, so Keyboard goes to R2.
+        app.controller(0x0008, 0x0008);
+        app.settings_action(ui::SettingsButton::keys);
+        assert(app.keys_focus_ == KeyBindings::actions);
+        app.controller(0x0040, 0);
+        app.controller(0x0040, 0);
+        app.controller(0x4000, 0);
+        assert(app.keys_waiting_);
+        app.controller(0x4000, 0); // Cross stays Cross: still waiting.
+        assert(app.keys_waiting_);
+        app.controller(0x1000, 0);
+        assert(!app.keys_waiting_ && app.keys_.button(Role::run) == 0x1000 &&
+               app.keys_.button(Role::keyboard) == 0x0200);
+        app.controller(0x4000, 0);
+        app.controller(0x2000, 0); // Circle: as it was, and still on this screen.
+        assert(app.keys_open_ && !app.keys_waiting_ && app.keys_.button(Role::run) == 0x1000);
+        app.controller(0x0020, 0); // Across to the shortcuts and back.
+        assert(app.keys_focus_ == 2);
+        app.controller(0x0080, 0);
+        assert(app.keys_focus_ == KeyBindings::actions + 2);
+        app.controller(0x0008, 0); // Options closes everything.
+        assert(!app.settings_open_ && !app.keys_open_);
+        app.controller(0x0200, 0);
+        assert(app.keyboard_); // R2 is the keyboard now
+        app.controller(0x0200, 0);
+        assert(!app.keyboard_);
+        assert(app.hint("Triangle Keyboard   R2 Run") == "R2 Keyboard   Triangle Run");
+        assert(app.hint("Triangle: keyboard", false) == "Triangle: keyboard");
+        // Lists keep the usual buttons whatever the terminal's are.
+        app.key(Key::tools);
+        app.controller(0x2000, 0);
+        assert(!app.tools_open_);
+        // Mouse: a click starts waiting, a click elsewhere or on the right gives up.
+        app.key(Key::settings);
+        click(app, ui::keys_button.x + 20, ui::keys_button.y + 10, now);
+        assert(app.keys_open_);
+        const auto row = ui::keys_row(5);
+        click(app, row.x + 30, row.y + 10, now);
+        assert(app.keys_waiting_ && app.keys_focus_ == 5);
+        click(app, 960, 900, now);
+        assert(app.keys_open_ && !app.keys_waiting_);
+        click(app, row.x + 30, row.y + 10, now);
+        click(app, 960, 900, now, 2);
+        assert(app.keys_open_ && !app.keys_waiting_);
+        // Closing Settings while waiting stops the wait: the next key is itself again.
+        click(app, row.x + 30, row.y + 10, now);
+        app.controller(0x0008, 0);
+        assert(!app.settings_open_ && !app.keys_waiting_);
+        press(4, 0);
+        assert(app.editor_.text() == "a");
+        // They are there the next time the app starts; Restore puts the first ones back.
+        App later;
+        new (&later.keys_) KeyBindings(root.c_str(), path.c_str());
+        later.load_keys();
+        assert(later.keys_changed_ && later.keys_.button(Role::run) == 0x1000 &&
+               later.keys_.chord(Action::tools) == (Chord{5, 5}));
+        later.key(Key::settings);
+        later.settings_action(ui::SettingsButton::keys);
+        later.keys_activate(20);
+        assert(!later.keys_changed_ && !later.keys_problem_ && !later.keys_.changed());
+        later.keys_activate(21);
+        assert(later.settings_open_ && !later.keys_open_);
+        // Every row has its own place on the screen.
+        for (unsigned a = 0; a < 22; ++a)
+            for (unsigned b = 0; b < 22; ++b)
+                assert(a == b ||
+                       !ui::keys_row(a).contains(ui::keys_row(b).x + 5, ui::keys_row(b).y + 5));
+        use_key_bindings(nullptr);
+        std::system(("rm -rf " + root).c_str());
+        std::puts(
+            "PASS: keys and buttons screen: keyboard, controller, mouse, cancel, swap, hints");
     }
     // Saved commands: the list from the actions menu, with each input alone.
     static void saved_commands()
@@ -913,11 +1057,11 @@ struct AppTest
         click(app, 1500, 168, now);
         assert(app.settings_open_);
         auto speed = app.speed_;
-        click(app, 1700, 885, now);
+        click(app, ui::speed_up_rect.x + 10, ui::speed_up_rect.y + 10, now);
         assert(app.speed_ == speed + 1);
         app.controller(0x0080, 0x0080); // D-pad left
         assert(app.speed_ == speed);
-        click(app, 90, 985, now); // Show/hide password
+        click(app, ui::help_password.x + 10, ui::help_password.y + 10, now); // Show/hide password
         assert(app.password_visible_);
         click(app, 900, 500, now, 2);
         assert(!app.settings_open_ && !app.password_visible_);
@@ -928,7 +1072,7 @@ struct AppTest
             click(app, 84 + 50, 636 + 15, now);
         click(app, 1410, 615, now);
         assert(app.password_entry_.confirming());
-        click(app, 100, 1030, now); // Cancel
+        click(app, ui::help_back.x + 10, ui::help_back.y + 10, now); // Cancel
         assert(!app.password_entry_.active() && app.settings_open_);
         click(app, 900, 500, now, 2);
         // Controller use hides an idle pointer; a disconnect drops buttons.
@@ -949,6 +1093,7 @@ int main()
 {
     term::AppTest::run();
     term::AppTest::saved_commands();
+    term::AppTest::keys_screen();
     term::AppTest::editing();
     term::AppTest::session();
     std::puts(

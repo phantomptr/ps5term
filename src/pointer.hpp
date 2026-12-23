@@ -224,6 +224,15 @@ constexpr Rect tools_row(unsigned row) noexcept
             56};
 }
 
+// Settings > Keys and buttons: 13 shortcuts, 7 buttons, Restore, Back.
+constexpr Rect keys_row(unsigned row) noexcept
+{
+    return row < 13    ? Rect{76, 188 + static_cast<int>(row) * 48, 1076, 44}
+           : row < 20  ? Rect{1196, 188 + static_cast<int>(row - 13) * 48, 648, 44}
+           : row == 20 ? Rect{1196, 740, 648, 44}
+                       : Rect{76, 984, 560, 44};
+}
+
 // Wheel: 3 lines per notch, a page (12 lines) per notch with Shift. Positive
 // is away from the user (up): it scrolls back into history.
 constexpr std::size_t wheel_lines = 3, wheel_page = 12;
@@ -342,22 +351,25 @@ enum class SettingsButton
     environments,
     about,
     language,
-    theme
+    theme,
+    keys
 };
-// Settings rows: SSH 208-628, Linux 644-848 (buttons on their own row, status lines
-// full width below), mouse/text 864-920, actions 932-1048.
-constexpr Rect text_size_button{1260, 870, 160, 44};
-constexpr Rect language_button{640, 870, 380, 44};
-constexpr Rect theme_button{1030, 870, 220, 44};
-constexpr Rect environments_button{668, 712, 600, 40};
-constexpr Rect linux_switch{1320, 656, 484, 44};
-constexpr Rect host_mount_switch{88, 712, 560, 40};
-constexpr Rect ssh_retry{1320, 234, 224, 52};
-constexpr Rect ssh_switch{1580, 234, 224, 52};
-constexpr Rect speed_down_rect{1440, 870, 72, 44}, speed_up_rect{1680, 870, 72, 44};
-constexpr Rect help_toggle = label_rect(84, 940, 26, 2), help_password = label_rect(84, 980, 33, 2),
-               help_retry = label_rect(676, 980, 32, 2), help_back = label_rect(84, 1020, 32, 2),
-               help_about = label_rect(676, 1020, 22, 2);
+// Settings, three cards: SSH 132-552, Linux 568-772 (buttons on their own row, status lines
+// full width below), looks and input 788-968 (two rows on shared columns); then Back, About.
+constexpr int settings_columns[] = {88, 680, 1240};
+constexpr Rect language_button{settings_columns[0], 840, 560, 44};
+constexpr Rect theme_button{settings_columns[1], 840, 520, 44};
+constexpr Rect text_size_button{settings_columns[2], 840, 440, 44};
+constexpr Rect keys_button{settings_columns[2], 904, 440, 44};
+constexpr Rect environments_button{settings_columns[1], 636, 600, 40};
+constexpr Rect linux_switch{1320, 580, 484, 44};
+constexpr Rect host_mount_switch{88, 636, 560, 40};
+constexpr Rect ssh_retry{1320, 158, 224, 52};
+constexpr Rect ssh_switch{1580, 158, 224, 52};
+constexpr Rect speed_down_rect{340, 904, 72, 44}, speed_up_rect{530, 904, 72, 44};
+constexpr Rect help_password{88, 462, 560, 40}, help_retry{settings_columns[1], 462, 520, 40},
+    help_back = label_rect(96, 1012, 32, 2),
+    help_about = label_rect(settings_columns[1] + 8, 1012, 22, 2);
 SettingsButton settings_button_at(int px, int py) noexcept;
 
 // Linux environments screen (Settings > Linux environments): one row per environment, then

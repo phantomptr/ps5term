@@ -93,7 +93,8 @@ def build():
                   'src/platform/linux_subsystem.cpp', *service]
     # The app's own files (app_*.cpp) and what they use, without listing each new one here.
     extra = sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'src').glob('app_*.cpp'))
-    extra += ['src/saved_commands.cpp', 'src/completion.cpp', 'src/linux_bridge.cpp']
+    extra += ['src/saved_commands.cpp', 'src/completion.cpp', 'src/linux_bridge.cpp',
+              'src/key_bindings.cpp', 'src/keymap.cpp']
     ui_sources += [path for path in extra if path not in ui_sources]
     host_pty = BUILD / 'ui-pty.o'
     subprocess.run([os.environ.get('HOST_CC', 'clang'), '-std=c11', '-O1', f'-I{ROOT / "src"}',

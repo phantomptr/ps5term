@@ -33,6 +33,7 @@ name the keys of the input used last: keyboard, mouse or controller.
 | List the Linux systems with their sizes; delete one (asks first) | `lx --list`, `lx --remove NAME` | Tools → Linux systems; as for `run` | Tools → Linux systems; as for `run` |
 | Copy a Linux system to a file and back (needs Alpine installed) | `lx --export NAME FILE.tar.gz`, `lx --import NAME FILE.tar.gz`, then `lx --in NAME` | As for `run` | As for `run` |
 | List every installed title; start a PS5 title ([PS5_TOOLS.md](PS5_TOOLS.md)) | `games --all`, `launch TITLEID` | As for `run` | As for `run` |
+| Change shortcuts and controller buttons ([below](#keys-and-buttons)) | Settings: focus Keys and buttons, Enter; choose one, Enter, press the new keys; Esc cancels | Keys and buttons; click one, then press its new key or button | Focus Keys and buttons, Cross; choose one, Cross, press the new button; Circle cancels |
 | Text size | Settings: focus Text, Enter | Text size button | Focus Text, Cross |
 | Language (Auto follows the PS5) | Settings: focus Language, Enter | Language button | Focus Language, Cross |
 | Reconnect | F5 in the built-in shell, or once Linux has stopped | Reconnect button; click twice to restart a running Linux | Cross when offline |
@@ -162,3 +163,26 @@ System commands in the native shell:
 
 `df` is not available in the native shell because the app may not query filesystem
 sizes; use `df` in Linux for its own disks.
+
+## Keys and buttons
+
+Settings → Keys and buttons changes 13 keyboard shortcuts and, for the terminal, seven
+controller buttons (L1, R1, R2, L3, R3, Square, Triangle).
+
+- A shortcut is two of Ctrl, Shift and Alt with a letter, digit, sign or Space, or a function
+  key. A function key you choose no longer reaches programs in Linux.
+- A key or button that is taken swaps with the one you are changing, so nothing is left
+  without one. **Restore defaults** puts all of them back.
+- Always the same: Options (Settings), Cross, Circle, L2, the D-pad, Ctrl+Shift+1-4 (tabs), and
+  every button in lists, Settings, search and text selection.
+- They are kept in `/data/ps5term/keys`, one a line, only those that differ:
+
+  ```text
+  key tools Ctrl+Alt+B
+  button run Triangle
+  ```
+
+  `key` takes tools, saved-commands, menu, settings, keyboard, find, select, copy, paste,
+  new-tab, close-tab, split, other-pane; `button` takes menu, keyboard, run, delete,
+  earlier-line, later-line, shift. Lines that make no sense are skipped. Delete the file to
+  start again.

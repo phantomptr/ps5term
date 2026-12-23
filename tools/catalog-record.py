@@ -16,7 +16,7 @@ repo = 'https://github.com/phantomptr/ps5term'
 record = {
     'titleid': param['titleId'],
     'name': 'PS5Term',
-    'kind': 'app',
+    'kind': 'tool',
     'category': 'utilities',
     'description': 'Terminal for jailbroken PS5: a built-in shell, SSH and SFTP, optional Alpine or Ubuntu Linux, and PS5 programs. Controller, keyboard or mouse.',
     'license': 'GPL-3.0-or-later',

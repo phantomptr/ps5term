@@ -205,8 +205,9 @@ void App::draw_commands(ps5::demo::Canvas &c) noexcept
         c.text(to_unsigned(panel.x + 24), foot,
                tr("Choosing a command types it for you; press Enter to run it."), 2, muted);
     c.text(to_unsigned(panel.x + 24), foot + 32,
-           pick(tr("Up / Down: choose   Enter: use   Delete: remove   Esc: close   Ctrl+Shift+M: "
-                   "this list"),
+           pick(hint(N_("Up / Down: choose   Enter: use   Delete: remove   Esc: close   "
+                        "Ctrl+Shift+M: this list"),
+                     false),
                 tr("Click a command to use it; right-click closes"),
                 tr("D-pad: choose   Cross: use   Square: remove   Circle: close")),
            1, muted);

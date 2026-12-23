@@ -84,7 +84,7 @@ void Input::tick(std::uint64_t now, KeyHandler cb) noexcept
     }
     // Only navigation and delete repeat. Holding Run, SSH toggle, or Settings
     // must never trigger another action.
-    const auto repeating = buttons_ & (0x00f0U | 0x8000U);
+    const auto repeating = buttons_ & (0x00f0U | repeat_button);
     if (repeating != repeat_buttons_)
     {
         repeat_buttons_ = repeating;

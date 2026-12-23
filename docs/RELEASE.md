@@ -10,7 +10,7 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 | Requirement | PS5Term |
 |---|---|
 | A published GitHub release with one `.zip` of the app folder, folder at the top | `dist/PS5Term-<version>.zip` contains `FAKE99260/` only |
-| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.006` |
+| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.007` |
 | A title ID no other listed app uses | `FAKE99260` is PS5Term's own record |
 | Release tag equals the record's `version` | for example tag `00.001.006` |
 | 512×512 icon at a stable URL pinned to the tag | `sce_sys/icon0.png`, 512×512 PNG |
@@ -40,6 +40,16 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
    the account that owns `phantomptr/ps5term`.
 
 Never replace a published asset. A fix is a new version with a new tag.
+
+## Release notes: 00.001.007
+
+- **Your own keys and buttons.** Settings → Keys and buttons: choose an action, then press the
+  new key or controller button. If it is already used, the two swap. The hints on screen show
+  your choices.
+- **Tidier Settings.** The password's buttons are next to the password, and language, theme,
+  text size, mouse speed and keys are together in one place.
+- **Easier to read in Chinese, Japanese and Korean:** the menus were drawn in the thinnest style
+  of the font; now they use the normal one.
 
 ## Release notes: 00.001.006
 

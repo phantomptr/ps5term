@@ -217,6 +217,8 @@ class Renderer:
             sys.exit(f'{path} is missing: run python3 tools/fetch-ui-fonts.py')
         self.font = ImageFont.truetype(str(ROOT / path), round(size * SUPERSAMPLE),
                                        layout_engine=ImageFont.Layout.RAQM)
+        if path.endswith('[wght].ttf'):  # The CJK fonts open as Thin; the others as Regular.
+            self.font.set_variation_by_axes([400])
         self.runs, self.index = [], {}
 
     def isolate(self, text):

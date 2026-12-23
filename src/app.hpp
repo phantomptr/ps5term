@@ -3,6 +3,7 @@
 #include "connection.hpp"
 #include "demo_renderer.hpp"
 #include "input.hpp"
+#include "key_bindings.hpp"
 #include "linux_bridge.hpp"
 #include "linux_environments.hpp"
 #include "mouse.hpp"
@@ -341,6 +342,25 @@ class App
     void commands_remove(unsigned row) noexcept;
     std::string_view commands_source() const noexcept; // what the Save row would save
     void draw_commands(ps5::demo::Canvas &canvas) noexcept;
+    // Keys and buttons the user can change (app_keys.cpp), and every hint with them in it.
+    KeyBindings keys_;
+    bool keys_changed_ = false, keys_open_ = false, keys_waiting_ = false, keys_problem_ = false;
+    unsigned keys_focus_ = 0;
+    const char *keys_notice_ = "";
+    std::uint64_t keys_until_ = 0; // end of the wait for a key, or of the notice
+    std::string_view hint(std::string_view english, bool buttons = true) const noexcept;
+    void load_keys() noexcept;
+    void open_keys() noexcept;
+    void close_keys() noexcept;
+    void stop_waiting() noexcept;
+    void keys_say(const char *notice, bool problem) noexcept;
+    void keys_activate(unsigned row) noexcept;
+    void keys_assigned(KeyBindings::Assigned result) noexcept;
+    void keys_move(int direction, bool across) noexcept;
+    void keys_key(Key key, char character) noexcept;
+    void keys_controller(std::uint32_t pressed) noexcept;
+    void keys_click() noexcept;
+    void draw_keys(ps5::demo::Canvas &canvas) noexcept;
     // The Tools panel (app_tools.cpp): PS5Term's commands without typing them.
     const char *tools_linux_path_ = "/data/ps5term/native/alpine";
     bool tools_open_ = false, tools_linux_ = false;

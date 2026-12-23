@@ -70,7 +70,7 @@ void App::tools_activate(unsigned row) noexcept
     const auto tool = tool_at(row, tools_linux_);
     if (tool.needs_linux && !tools_linux_)
     {
-        tools_notice_ = trc("Install Linux first: it is the first tool in this list");
+        tools_notice_ = N_("Install Linux first: it is the first tool in this list");
         return;
     }
     // The tab in front if it is idle, else another idle console tab, else a new one.
@@ -182,11 +182,12 @@ void App::draw_tools(ps5::demo::Canvas &c) noexcept
     }
     const unsigned foot = to_unsigned(panel.y + panel.h - 60);
     c.text(to_unsigned(panel.x + 24), foot,
-           *tools_notice_ ? std::string_view(tools_notice_)
+           *tools_notice_ ? hint(tools_notice_, false)
                           : tr("Runs in a console tab. Ctrl+C or L2+Circle stops it."),
            2, *tools_notice_ ? amber : muted);
     c.text(to_unsigned(panel.x + 24), foot + 30,
-           pick(tr("Up / Down: choose   Enter: use   Esc: close   Ctrl+Shift+P: this list"),
+           pick(hint(N_("Up / Down: choose   Enter: use   Esc: close   Ctrl+Shift+P: this list"),
+                     false),
                 tr("Click a command to use it; right-click closes"),
                 tr("D-pad: choose   Cross: use   Circle: close")),
            1, muted);

@@ -50,12 +50,15 @@ enum class Key
     copy,           // Ctrl+Shift+C, Ctrl+Insert
     paste,          // Ctrl+Shift+V, Shift+Insert
     saved_commands, // Ctrl+Shift+M: the saved commands list
-    tools           // Ctrl+Shift+P: the Tools panel
+    tools,          // Ctrl+Shift+P: the Tools panel
+    captured        // the next key while Settings waits for one (key_bindings.hpp)
 };
 using KeyHandler = void (*)(Key, char);
 char hid_character(unsigned key, unsigned modifiers, bool caps) noexcept;
 // One key press (USB HID usage and modifier byte) to app keys; caps is Caps Lock state.
 void translate_key(unsigned usage, unsigned modifiers, bool &caps, KeyHandler callback) noexcept;
+// The part of it that Settings can change (key_bindings.cpp); false: not one of those keys.
+bool bound_key(unsigned usage, unsigned modifiers, KeyHandler callback) noexcept;
 class Input
 {
   public:
@@ -78,6 +81,7 @@ class Input
     using RawKeyboard = void (*)(std::uint32_t modifiers, const std::uint16_t *keys, int count,
                                  bool connected, bool intercepted);
     RawKeyboard raw_keyboard = nullptr;
+    std::uint32_t repeat_button = 0x8000; // the button that deletes: held, it goes on
 
   private:
     int user_ = -1, pad_ = -1, keyboard_ = -1;

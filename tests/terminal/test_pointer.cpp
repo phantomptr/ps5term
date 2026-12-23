@@ -145,14 +145,35 @@ int main()
     assert(clip.text() == "hello");
 
     // Buttons.
-    assert(settings_button_at(1600, 250) == SettingsButton::toggle_ssh);
-    assert(settings_button_at(90, 945) == SettingsButton::toggle_ssh);
-    assert(settings_button_at(90, 985) == SettingsButton::show_password);
-    assert(settings_button_at(700, 985) == SettingsButton::retry);
-    assert(settings_button_at(90, 1025) == SettingsButton::back);
-    assert(settings_button_at(1450, 880) == SettingsButton::speed_down);
-    assert(settings_button_at(1700, 880) == SettingsButton::speed_up);
-    assert(settings_button_at(900, 500) == SettingsButton::none);
+    // Settings: every control is found where it is drawn, and none covers another.
+    const struct
+    {
+        Rect rect;
+        SettingsButton button;
+    } controls[] = {{ssh_switch, SettingsButton::toggle_ssh},
+                    {ssh_retry, SettingsButton::restart_ssh},
+                    {help_password, SettingsButton::show_password},
+                    {help_retry, SettingsButton::retry},
+                    {linux_switch, SettingsButton::toggle_linux},
+                    {host_mount_switch, SettingsButton::toggle_host_mount},
+                    {environments_button, SettingsButton::environments},
+                    {language_button, SettingsButton::language},
+                    {theme_button, SettingsButton::theme},
+                    {text_size_button, SettingsButton::text_size},
+                    {speed_down_rect, SettingsButton::speed_down},
+                    {speed_up_rect, SettingsButton::speed_up},
+                    {keys_button, SettingsButton::keys},
+                    {help_back, SettingsButton::back},
+                    {help_about, SettingsButton::about}};
+    for (const auto &control : controls)
+    {
+        const auto &r = control.rect;
+        for (const int x : {r.x, r.x + r.w - 1})
+            for (const int y : {r.y, r.y + r.h - 1})
+                assert(settings_button_at(x, y) == control.button);
+        assert(r.x >= 0 && r.x + r.w <= screen_width && r.y + r.h <= 1050);
+    }
+    assert(settings_button_at(900, 380) == SettingsButton::none);
     assert(main_button_at(1500, 168, false) == MainButton::settings);
     assert(main_button_at(1190, 612, false) == MainButton::none);
     assert(main_button_at(1190, 612, true) == MainButton::shift);

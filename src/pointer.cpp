@@ -310,7 +310,9 @@ SettingsButton settings_button_at(int px, int py) noexcept
         return SettingsButton::text_size;
     if (host_mount_switch.contains(px, py))
         return SettingsButton::toggle_host_mount;
-    if (ssh_switch.contains(px, py) || help_toggle.contains(px, py))
+    if (keys_button.contains(px, py))
+        return SettingsButton::keys;
+    if (ssh_switch.contains(px, py))
         return SettingsButton::toggle_ssh;
     if (ssh_retry.contains(px, py))
         return SettingsButton::restart_ssh;
