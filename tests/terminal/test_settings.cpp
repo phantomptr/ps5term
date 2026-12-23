@@ -26,7 +26,8 @@ int main()
     assert(settings.set_text_style(1));
     assert(settings.text_style() == 1);
     assert(!settings.set_text_style(0));
-    assert(!settings.set_text_style(4));
+    assert(settings.set_text_style(4) && settings.text_style() == 4);
+    assert(settings.set_text_style(1) && !settings.set_text_style(5));
     assert(settings.text_style() == 1);
     assert(!settings.ssh_enabled());
     assert(settings.set_ssh_enabled(true));

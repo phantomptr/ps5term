@@ -18,13 +18,13 @@ unsigned Settings::text_style() const noexcept
         return 2;
     const auto count = ::read(fd, bytes, sizeof(bytes));
     ::close(fd);
-    return count == 2 && bytes[0] >= '1' && bytes[0] <= '3' && bytes[1] == '\n'
+    return count == 2 && bytes[0] >= '1' && bytes[0] <= '4' && bytes[1] == '\n'
                ? static_cast<unsigned>(bytes[0] - '0')
                : 2;
 }
 bool Settings::set_text_style(unsigned style) noexcept
 {
-    if (style < 1 || style > 3)
+    if (style < 1 || style > 4)
         return false;
     if (::mkdir(directory_, 0700) < 0 && errno != EEXIST)
         return false;

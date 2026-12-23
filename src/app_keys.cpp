@@ -257,13 +257,12 @@ void App::keys_click() noexcept
 }
 void App::draw_keys(ps5::demo::Canvas &c) noexcept
 {
-    c.clear(bg);
-    c.text(84, 70, ">_", 3, cyan);
-    c.text(174, 70, tr("PS5Term / Keys and buttons"), 3, text);
-    c.rectangle(64, 132, 1100, 700, surface);
-    c.rectangle(1184, 132, 672, 700, surface);
-    c.text(96, 154, tr("KEYBOARD"), 2, muted);
-    c.text(1216, 154, tr("CONTROLLER, IN THE TERMINAL"), 2, muted);
+    backdrop(c);
+    title_bar(c, tr("Keys and buttons"));
+    card(c, 64, 96, 1100, 700);
+    card(c, 1184, 96, 672, 700);
+    c.text(96, 116, tr("Keyboard"), 4, cyan);
+    c.text(1216, 116, tr("Controller, in the terminal"), 4, cyan);
     const KeyBindings first;
     const bool pointing = pointer_shown_.alpha(now_) != 0;
     for (unsigned row = 0; row < restore_row; ++row)
@@ -272,12 +271,14 @@ void App::draw_keys(ps5::demo::Canvas &c) noexcept
         const bool waiting = keys_waiting_ && row == keys_focus_;
         const bool lit = pointing ? hover(r) : focus_visible_ && row == keys_focus_;
         if (lit || waiting)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h),
-                        hover_bg);
+            c.rounded(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 10,
+                      hover_bg);
         if ((lit && !pointing) || waiting)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), 4, to_unsigned(r.h),
-                        waiting ? amber : cyan);
-        c.text(to_unsigned(r.x + 20), to_unsigned(r.y + 12), tr(label(row)), 2, text);
+            c.outline(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 10, 2,
+                      waiting ? amber : cyan);
+        const auto words = tr(label(row));
+        c.text(to_unsigned(r.x + 20), to_unsigned(r.y + 10), words,
+               fitting(words, row < first_button ? 580 : 330), text);
         char name[KeyBindings::name_size];
         std::string_view value;
         bool own;
@@ -293,45 +294,52 @@ void App::draw_keys(ps5::demo::Canvas &c) noexcept
             value = KeyBindings::button_name(keys_.button(role));
             own = keys_.button(role) != first.button(role);
         }
-        const unsigned at = to_unsigned(r.x + (row < first_button ? 620 : 380));
-        c.text(at, to_unsigned(r.y + 12), waiting ? "..." : value, 2,
-               waiting ? amber
-               : own   ? cyan
-                       : muted);
+        const int at = r.x + (row < first_button ? 620 : 380);
+        if (waiting)
+            c.text(to_unsigned(at), to_unsigned(r.y + 10), "...", 4, amber);
+        else
+        {
+            const int width = keycap(c, at, r.y + 6, value);
+            if (own) // Not the one it came with.
+                c.circle(to_unsigned(at + width + 18), to_unsigned(r.y + 22), 4, cyan);
+        }
     }
     // What always stays: nobody can lock themselves out.
-    c.text(1216, 566, tr("Options, Cross, Circle, L2 and the"), 2, muted);
-    c.text(1216, 594, tr("D-pad always stay as they are."), 2, muted);
+    c.text(1216, 530, tr("Options, Cross, Circle, L2 and the"), 2, muted);
+    c.text(1216, 558, tr("D-pad always stay as they are."), 2, muted);
     const auto button = [&](unsigned row, std::string_view words)
     {
         const auto r = ui::keys_row(row);
-        const bool lit = pointing ? hover(r) : focus_visible_ && row == keys_focus_;
-        if (lit)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h),
-                        hover_bg);
-        if (lit && !pointing)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), 4, to_unsigned(r.h), cyan);
-        c.text(to_unsigned(r.x + 20), to_unsigned(r.y + 12), words, 2, lit ? text : cyan);
+        ButtonLook look;
+        look.lit = pointing ? hover(r) : focus_visible_ && row == keys_focus_;
+        look.ring = look.lit && !pointing;
+        draw_button(c, r.x, r.y, r.w, r.h, words, text, look);
     };
     button(restore_row, tr("Restore defaults"));
-    button(back_row, pick(tr("Back to Settings (Esc)"), tr("Back to Settings"),
-                          tr("Back to Settings (Circle)")));
-    if (keys_waiting_)
-        c.text(84, 862,
-               keys_focus_ < first_button
-                   ? tr("Press the new keys on a keyboard. Esc or Circle cancels.")
-                   : tr("Press the new button on the controller. Esc or Circle cancels."),
-               2, amber);
-    else if (*keys_notice_ && now_ < keys_until_)
-        c.text(84, 862, tr(keys_notice_), 2, keys_problem_ ? red : cyan);
+    button(back_row, tr("Back to Settings"));
+    const bool notice = *keys_notice_ && now_ < keys_until_;
+    const auto line =
+        !keys_waiting_ ? tr(notice ? std::string_view(keys_notice_)
+                                   : N_("Choose one, then press its new key. If that one is taken, "
+                                        "the two swap."))
+        : keys_focus_ < first_button
+            ? tr("Press the new keys on a keyboard. Esc or Circle cancels.")
+            : tr("Press the new button on the controller. Esc or Circle cancels.");
+    c.text(84, 836, line, fitting(line, 1772),
+           keys_waiting_             ? amber
+           : notice && keys_problem_ ? red
+           : notice                  ? cyan
+                                     : muted);
+    if (last_input_ == InputKind::controller)
+        key_hints(c, 84, 1018,
+                  {{"D-pad", tr("Choose")},
+                   {"Cross", tr("Change")},
+                   {"Circle", tr("Back")},
+                   {"Options", tr("Close Settings")}});
+    else if (last_input_ == InputKind::keyboard)
+        key_hints(c, 84, 1018,
+                  {{"Tab", tr("Choose")}, {"Enter", tr("Change")}, {"Esc", tr("Back")}});
     else
-        c.text(84, 862,
-               tr("Choose one, then press its new key. If that one is taken, the two swap."), 2,
-               muted);
-    c.text(84, 1056,
-           pick(tr("Tab / arrows: focus   Enter: activate   Esc: back"),
-                tr("Click a control; right-click goes back"),
-                tr("D-pad: focus   Cross: activate   Circle: back   Options: close Settings")),
-           1, muted);
+        key_hints(c, 84, 1018, {{"", tr("Click a button; right-click goes back")}});
 }
 } // namespace term

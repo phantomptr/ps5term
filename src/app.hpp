@@ -1,5 +1,6 @@
 // PS5Term - terminal scene. GPL-3.0-or-later.
 #pragma once
+#include "app_style.hpp"
 #include "connection.hpp"
 #include "demo_renderer.hpp"
 #include "input.hpp"
@@ -374,6 +375,24 @@ class App
     void tools_click() noexcept;
     void tools_activate(unsigned row) noexcept;
     void draw_tools(ps5::demo::Canvas &canvas) noexcept;
+    bool run_tool(const char *command) noexcept; // false: no tab for it; tab_notice_ says why
+    // The Guide (app_guide.cpp), over the whole screen.
+    const char *guide_directory_ = "/data/ps5term";
+    bool guide_open_ = false;
+    unsigned guide_topic_ = 0, guide_item_ = 0; // item 0: the list of topics; 1..: its buttons
+    void welcome_guide() noexcept;
+    void open_guide() noexcept;
+    unsigned guide_actions(unsigned topic) const noexcept;
+    ui::Rect guide_action_rect(unsigned topic, unsigned action) const noexcept;
+    void guide_activate(unsigned topic, unsigned action) noexcept;
+    void guide_key(Key key, char character) noexcept;
+    void guide_controller(std::uint32_t pressed) noexcept;
+    void guide_click() noexcept;
+    void draw_guide(ps5::demo::Canvas &canvas) noexcept;
+    // A panel or menu comes in over a few frames: how far, 0..255.
+    unsigned overlay_ = 0;
+    std::uint64_t overlay_since_ = 0;
+    unsigned overlay_opened() const noexcept;
     void select_all() noexcept;
     void clear_screen() noexcept;
     void close_settings() noexcept;
@@ -398,9 +417,16 @@ class App
     ui::TextPos text_at(int x, int y) noexcept;
     void draw_terminal(ps5::demo::Canvas &canvas) noexcept;
     void draw_menu(ps5::demo::Canvas &canvas) noexcept;
+    void draw_input_line(ps5::demo::Canvas &canvas) noexcept;
+    void draw_keyboard(ps5::demo::Canvas &canvas) noexcept;
+    void draw_hints(ps5::demo::Canvas &canvas) noexcept;
+    std::array<ui::MenuItem, ui::menu_items> menu_rows_{}; // what the open menu shows
+    std::size_t menu_count_ = 0;
+    void open_menu(int x, int y) noexcept;
     void draw_pointer(ps5::demo::Canvas &canvas) noexcept;
     void label_button(ps5::demo::Canvas &canvas, const ui::Rect &rect, std::string_view label,
-                      unsigned scale, ps5::demo::Color color) noexcept;
+                      unsigned scale, ps5::demo::Color color,
+                      style::Icon icon = style::Icon::none) noexcept;
     bool hover(const ui::Rect &rect) const noexcept;
 };
 extern App app;

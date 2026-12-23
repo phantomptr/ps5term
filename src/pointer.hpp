@@ -105,8 +105,8 @@ struct Cell
 };
 Cell cell_at(const Grid &grid, int px, int py) noexcept;
 
-constexpr Rect search_previous{1040, 862, 170, 44}, search_next{1220, 862, 150, 44},
-    search_refresh{1380, 862, 180, 44}, search_close{1580, 862, 240, 44};
+constexpr Rect search_previous{1050, 864, 190, 48}, search_next{1250, 864, 180, 48},
+    search_refresh{1440, 864, 190, 48}, search_close{1640, 864, 200, 48};
 
 // Input line: text starts at x = 128, using the terminal font advance, showing the
 // editor text from `offset`. Returns the editor position nearest to px.
@@ -151,11 +151,13 @@ enum class MenuItem
     focus_pane,
     divider_left,
     divider_right,
-    saved_commands
+    saved_commands,
+    guide,
+    settings
 };
 // No pointer tables in constant data: the native converter cannot place a
 // .data.rel.ro section (see tools/build.sh), so labels come from a switch.
-constexpr std::size_t menu_items = 16;
+constexpr std::size_t menu_items = 18;
 constexpr std::string_view menu_label(MenuItem item) noexcept
 {
     switch (item)
@@ -192,45 +194,56 @@ constexpr std::string_view menu_label(MenuItem item) noexcept
         return N_("Select text");
     case MenuItem::saved_commands:
         return N_("Saved commands");
+    case MenuItem::guide:
+        return N_("Guide");
+    case MenuItem::settings:
+        return N_("Settings");
     case MenuItem::none:
         break;
     }
     return {};
 }
-constexpr int menu_width = 260, menu_item_height = 44;
-Rect menu_rect(int px, int py) noexcept; // opens at the pointer, kept on screen
-MenuItem menu_item(const Rect &menu, int px, int py) noexcept;
+// The order on screen; what makes no sense now is left out (App::fill_menu).
+constexpr MenuItem menu_order[menu_items] = {
+    MenuItem::tools,        MenuItem::saved_commands, MenuItem::guide,        MenuItem::settings,
+    MenuItem::copy,         MenuItem::paste,          MenuItem::select_text,  MenuItem::select_all,
+    MenuItem::search,       MenuItem::clear,          MenuItem::new_tab,      MenuItem::close_tab,
+    MenuItem::previous_tab, MenuItem::next_tab,       MenuItem::toggle_split, MenuItem::focus_pane,
+    MenuItem::divider_left, MenuItem::divider_right};
+constexpr int menu_width = 400, menu_item_height = 44;
+Rect menu_rect(int px, int py, std::size_t rows) noexcept; // at the pointer, kept on screen
+int menu_row(const Rect &menu, int px, int py) noexcept;   // -1: none
 
 // Saved commands list (actions menu > Saved commands): a panel over the terminal. Row 0
 // saves the typed line or the copied text; rows 1..12 are the commands, each with Remove.
 constexpr std::size_t commands_rows = 13;
-constexpr Rect commands_panel{360, 180, 1200, 56 + 13 * 40 + 76};
+constexpr Rect commands_panel{360, 170, 1200, 72 + 13 * 44 + 116};
 constexpr Rect commands_row(unsigned row) noexcept
 {
-    return {commands_panel.x + 16, commands_panel.y + 56 + static_cast<int>(row) * 40,
-            commands_panel.w - 32, 36};
+    return {commands_panel.x + 16, commands_panel.y + 72 + static_cast<int>(row) * 44,
+            commands_panel.w - 32, 40};
 }
 constexpr Rect commands_remove(unsigned row) noexcept
 {
-    return {commands_panel.x + commands_panel.w - 216, commands_row(row).y, 200, 36};
+    return {commands_panel.x + commands_panel.w - 216, commands_row(row).y, 200, 40};
 }
 
 // Tools panel (actions menu > Tools): two lines a row, then the hints.
 constexpr std::size_t tools_rows = 9;
-constexpr Rect tools_panel{360, 150, 1200, 56 + 9 * 62 + 72};
+constexpr Rect tools_panel{360, 140, 1200, 72 + 9 * 70 + 112};
 constexpr Rect tools_row(unsigned row) noexcept
 {
-    return {tools_panel.x + 16, tools_panel.y + 56 + static_cast<int>(row) * 62, tools_panel.w - 32,
-            56};
+    return {tools_panel.x + 16, tools_panel.y + 72 + static_cast<int>(row) * 70, tools_panel.w - 32,
+            66};
 }
 
 // Settings > Keys and buttons: 13 shortcuts, 7 buttons, Restore, Back.
 constexpr Rect keys_row(unsigned row) noexcept
 {
-    return row < 13    ? Rect{76, 188 + static_cast<int>(row) * 48, 1076, 44}
-           : row < 20  ? Rect{1196, 188 + static_cast<int>(row - 13) * 48, 648, 44}
-           : row == 20 ? Rect{1196, 740, 648, 44}
-                       : Rect{76, 984, 560, 44};
+    return row < 13    ? Rect{76, 152 + static_cast<int>(row) * 48, 1076, 44}
+           : row < 20  ? Rect{1196, 152 + static_cast<int>(row - 13) * 48, 648, 44}
+           : row == 20 ? Rect{1196, 704, 648, 44}
+                       : Rect{76, 948, 560, 44};
 }
 
 // Wheel: 3 lines per notch, a page (12 lines) per notch with Shift. Positive
@@ -354,22 +367,24 @@ enum class SettingsButton
     theme,
     keys
 };
-// Settings, three cards: SSH 132-552, Linux 568-772 (buttons on their own row, status lines
-// full width below), looks and input 788-968 (two rows on shared columns); then Back, About.
-constexpr int settings_columns[] = {88, 680, 1240};
-constexpr Rect language_button{settings_columns[0], 840, 560, 44};
-constexpr Rect theme_button{settings_columns[1], 840, 520, 44};
-constexpr Rect text_size_button{settings_columns[2], 840, 440, 44};
-constexpr Rect keys_button{settings_columns[2], 904, 440, 44};
-constexpr Rect environments_button{settings_columns[1], 636, 600, 40};
-constexpr Rect linux_switch{1320, 580, 484, 44};
-constexpr Rect host_mount_switch{88, 636, 560, 40};
-constexpr Rect ssh_retry{1320, 158, 224, 52};
-constexpr Rect ssh_switch{1580, 158, 224, 52};
-constexpr Rect speed_down_rect{340, 904, 72, 44}, speed_up_rect{530, 904, 72, 44};
-constexpr Rect help_password{88, 462, 560, 40}, help_retry{settings_columns[1], 462, 520, 40},
-    help_back = label_rect(96, 1012, 32, 2),
-    help_about = label_rect(settings_columns[1] + 8, 1012, 22, 2);
+// Settings, three cards: SSH 96-516, Linux 532-736 (buttons on their own row, status lines
+// full width below), looks and input 752-932 (two rows on shared columns); then Back, About.
+constexpr int settings_columns[] = {96, 680, 1264};
+constexpr int settings_column = 560;
+constexpr Rect language_button{settings_columns[0], 796, settings_column, 48};
+constexpr Rect theme_button{settings_columns[1], 796, settings_column, 48};
+constexpr Rect text_size_button{settings_columns[2], 796, settings_column, 48};
+constexpr Rect keys_button{settings_columns[2], 864, settings_column, 48};
+constexpr Rect environments_button{settings_columns[1], 592, settings_column, 48};
+constexpr Rect linux_switch{settings_columns[2], 592, settings_column, 48};
+constexpr Rect host_mount_switch{settings_columns[0], 592, settings_column, 48};
+constexpr Rect ssh_retry{1200, 120, 300, 48};
+constexpr Rect ssh_switch{1524, 114, 300, 60};
+constexpr Rect speed_down_rect{340, 864, 72, 48}, speed_up_rect{530, 864, 72, 48};
+constexpr Rect help_password{settings_columns[0], 416, settings_column, 48},
+    help_retry{settings_columns[1], 416, settings_column, 48},
+    help_back{settings_columns[0], 952, settings_column, 48},
+    help_about{settings_columns[1], 952, settings_column, 48};
 SettingsButton settings_button_at(int px, int py) noexcept;
 
 // Linux environments screen (Settings > Linux environments): one row per environment, then
@@ -394,26 +409,26 @@ enum class EnvButton
 };
 constexpr int env_row_y(unsigned environment) noexcept
 {
-    return 300 + static_cast<int>(environment) * 116;
+    return 264 + static_cast<int>(environment) * 116;
 }
-constexpr Rect env_linux_switch{1320, 140, 484, 44};
+constexpr Rect env_linux_switch{1380, 104, 444, 52};
 constexpr Rect env_open(unsigned environment) noexcept
 {
-    return {1040, env_row_y(environment), 220, 44};
+    return {1040, env_row_y(environment), 260, 48};
 }
 constexpr Rect env_default(unsigned environment) noexcept
 {
-    return {1280, env_row_y(environment), 280, 44};
+    return {1316, env_row_y(environment), 260, 48};
 }
 constexpr Rect env_remove(unsigned environment) noexcept
 {
-    return {1580, env_row_y(environment), 224, 44};
+    return {1592, env_row_y(environment), 232, 48};
 }
 constexpr Rect env_grow(unsigned index) noexcept
 {
-    return {96 + static_cast<int>(index) * 300, 772, 280, 44};
+    return {96 + static_cast<int>(index) * 296, 730, 280, 44};
 }
-constexpr Rect env_delete_backup{96, 822, 440, 40}, env_delete_disk{556, 822, 440, 40};
+constexpr Rect env_delete_backup{96, 784, 440, 44}, env_delete_disk{552, 784, 440, 44};
 Rect env_button_rect(EnvButton button) noexcept;
 EnvButton env_button_at(int px, int py) noexcept;
 
@@ -429,18 +444,37 @@ enum class MainButton
     del,
     run
 };
+// The top bar: the guide and Settings; below it the tabs, then what can be done with them.
+constexpr Rect guide_button{1452, 30, 196, 48}, settings_button{1660, 30, 196, 48};
 constexpr Rect tab_button(unsigned index) noexcept
 {
-    return {64 + static_cast<int>(index) * 150, 148, 142, 44};
+    return {64 + static_cast<int>(index) * 142, 130, 134, 52};
 }
-// The top bar: two rows of buttons on shared baselines, then the tabs' row.
-constexpr Rect tools_button{340, 52, 330, 36}, split_button{340, 94, 330, 36};
-constexpr Rect new_tab_button{700, 52, 210, 36}, close_tab_button{930, 52, 210, 36};
-constexpr Rect keyboard_button{700, 148, 210, 44}, reconnect_button{930, 148, 210, 44},
-    interrupt_button{1160, 148, 210, 44};
-constexpr Rect settings_label = label_rect(1480, 156, 18, 1);
-constexpr Rect osk_shift = label_rect(1180, 610, 8, 1), osk_delete = label_rect(1268, 610, 13, 1),
-               osk_run = label_rect(1396, 610, 6, 1);
+// "+", right after the last tab, and "x" on the tab in front.
+constexpr Rect new_tab_button(unsigned tabs) noexcept
+{
+    return {tab_button(tabs).x, 130, 52, 52};
+}
+constexpr Rect close_tab_button(unsigned index) noexcept
+{
+    return {tab_button(index).x + 94, 130, 40, 52};
+}
+constexpr Rect action_button(int index) noexcept
+{
+    return {720 + index * 229, 130, 220, 52};
+}
+constexpr Rect tools_button = action_button(0), keyboard_button = action_button(1),
+               split_button = action_button(2), interrupt_button = action_button(3),
+               reconnect_button = action_button(4);
+constexpr Rect osk_shift{1420, 605, 130, 27}, osk_delete{1558, 605, 130, 27},
+    osk_run{1696, 605, 130, 27};
+// The Guide: topics on the left; what belongs to a topic is in app_guide.cpp.
+constexpr unsigned guide_topics = 6;
+constexpr Rect guide_topic(unsigned topic) noexcept
+{
+    return {84, 128 + static_cast<int>(topic) * 80, 420, 68};
+}
+constexpr Rect guide_close{1660, 30, 196, 48};
 MainButton main_button_at(int px, int py, bool keyboard) noexcept;
 
 // Mouse speed preference: the percent as text, e.g. "150\n".

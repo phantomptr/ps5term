@@ -152,7 +152,7 @@ def main():
         for start in range(0, len(pixels), 32):
             output.append(','.join(map(str, pixels[start:start + 32])) + ',')
         output.append('};')
-    for style, size, width, height in [(1, 12, 7, 16), (2, 16, 10, 20), (3, 24, 15, 30)]:
+    for style, size, width, height in [(1, 12, 7, 16), (2, 16, 10, 20), (3, 24, 15, 30), (4, 20, 12, 24)]:
         font = ImageFont.truetype(str(path), size * 2)
         def from_font(code):
             cell = Image.new('L', (width * 2, height * 2))

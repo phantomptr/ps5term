@@ -18,10 +18,12 @@
 #include <iterator>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <span>
 #include <string_view>
+#include <sys/mman.h>
 #include <utility>
 
 extern "C"
@@ -200,22 +202,29 @@ void notify(std::string_view message) noexcept
         (void)sceKernelUsleep(1000000);
 }
 
-[[nodiscard]] constexpr std::size_t tiled_byte_offset(unsigned x, unsigned y) noexcept
+// The scene is drawn in ordinary memory, row by row, and only what changed is sent to the
+// screen's memory (Presenter below): that memory is slow to read and has its pixels in tiles.
+constexpr std::size_t at(unsigned x, unsigned y) noexcept
 {
-    const std::uint32_t offset = ((y << 4) & 0x70U) ^ ((y << 5) & 0xf00U) ^ ((y << 9) & 0x1000U) ^
-                                 ((y << 8) & 0x4000U) ^ ((x << 2) & 0xcU) ^ ((x << 5) & 0x380U) ^
-                                 ((x << 4) & 0x400U) ^ ((x << 6) & 0x800U) ^ ((x << 9) & 0xa000U);
-    const std::uint32_t blocks_per_row = (frame_width + 127U) >> 7;
-    const std::uint32_t block_index = (y >> 7) * blocks_per_row + (x >> 7);
-
-    return (static_cast<std::size_t>(block_index) << 16) + offset;
+    return static_cast<std::size_t>(y) * frame_width + x;
 }
-
-void put_pixel_unchecked(std::uint32_t *pixels, unsigned x, unsigned y, Color color) noexcept
+constexpr std::uint32_t mix(std::uint32_t from, std::uint32_t to, unsigned alpha) noexcept
 {
-    auto *bytes = reinterpret_cast<std::uint8_t *>(pixels);
-    *reinterpret_cast<std::uint32_t *>(bytes + tiled_byte_offset(x, y)) =
-        static_cast<std::uint32_t>(color);
+    std::uint32_t out = 0xff000000U;
+    for (unsigned shift = 0; shift < 24; shift += 8)
+        out |=
+            ((((from >> shift) & 255U) * (255U - alpha) + ((to >> shift) & 255U) * alpha + 127U) /
+             255U)
+            << shift;
+    return out;
+}
+void blend_pixel(std::uint32_t *pixels, unsigned x, unsigned y, std::uint32_t color,
+                 unsigned alpha) noexcept
+{
+    if (!alpha || x >= frame_width || y >= frame_height)
+        return;
+    auto &pixel = pixels[at(x, y)];
+    pixel = alpha >= 255 ? color : mix(pixel, color, alpha);
 }
 
 void fill_rect(std::uint32_t *pixels, unsigned x, unsigned y, unsigned width, unsigned height,
@@ -227,53 +236,54 @@ void fill_rect(std::uint32_t *pixels, unsigned x, unsigned y, unsigned width, un
     const unsigned right = width > frame_width - x ? frame_width : x + width;
     const unsigned bottom = height > frame_height - y ? frame_height : y + height;
     for (unsigned row = y; row < bottom; ++row)
-    {
-        for (unsigned column = x; column < right; ++column)
-            put_pixel_unchecked(pixels, column, row, color);
-    }
+        std::fill(pixels + at(x, row), pixels + at(right, row), static_cast<std::uint32_t>(color));
 }
 
-void fill_circle(std::uint32_t *pixels, unsigned center_x, unsigned center_y, unsigned radius,
-                 Color color) noexcept
+// How much of each pixel of a corner's square lies inside the curve (0..255), the square's
+// outer corner first. Made once per radius: every card and button uses the same few.
+constexpr unsigned max_radius = 24;
+const std::uint8_t *corner(unsigned radius) noexcept
 {
-    const int signed_radius = static_cast<int>(radius);
-    for (int y = -signed_radius; y <= signed_radius; ++y)
-    {
-        for (int x = -signed_radius; x <= signed_radius; ++x)
+    static std::uint8_t table[max_radius + 1][max_radius * max_radius];
+    static bool made[max_radius + 1];
+    auto *cells = table[radius];
+    if (made[radius])
+        return cells;
+    // In eighths of a pixel, at the middle of each of 8x8 parts.
+    const int limit = static_cast<int>(radius) * 16;
+    for (unsigned row = 0; row < radius; ++row)
+        for (unsigned column = 0; column < radius; ++column)
         {
-            if (x * x + y * y <= signed_radius * signed_radius)
+            unsigned inside = 0;
+            for (int part = 0; part < 64; ++part)
             {
-                const int pixel_x = static_cast<int>(center_x) + x;
-                const int pixel_y = static_cast<int>(center_y) + y;
-                if (pixel_x >= 0 && pixel_y >= 0)
-                {
-                    const auto bounded_x = static_cast<unsigned>(pixel_x);
-                    const auto bounded_y = static_cast<unsigned>(pixel_y);
-                    if (bounded_x < frame_width && bounded_y < frame_height)
-                        put_pixel_unchecked(pixels, bounded_x, bounded_y, color);
-                }
+                const int dx = limit - static_cast<int>(column) * 16 - (part % 8) * 2 - 1,
+                          dy = limit - static_cast<int>(row) * 16 - (part / 8) * 2 - 1;
+                inside += dx * dx + dy * dy <= limit * limit;
             }
+            cells[row * radius + column] = static_cast<std::uint8_t>(inside * 255U / 64U);
         }
-    }
+    made[radius] = true;
+    return cells;
 }
-
-void fill_triangle(std::uint32_t *pixels, unsigned center_x, unsigned top, unsigned half_width,
-                   unsigned height, Color color) noexcept
+// Coverage of a rounded rectangle at one of its pixels.
+unsigned rounded_at(const std::uint8_t *cells, unsigned radius, unsigned width, unsigned height,
+                    unsigned column, unsigned row) noexcept
 {
-    if (height == 0 || center_x >= frame_width)
-        return;
-
-    for (unsigned row = 0; row < height; ++row)
-    {
-        const unsigned half = row * half_width / height;
-        const unsigned left = half > center_x ? 0 : center_x - half;
-        const unsigned right = half >= frame_width - center_x ? frame_width : center_x + half + 1;
-        fill_rect(pixels, left, top + row, right - left, 1, color);
-    }
+    const unsigned across = std::min(column, width - 1 - column),
+                   down = std::min(row, height - 1 - row);
+    return across < radius && down < radius ? cells[down * radius + across] : 255U;
 }
 
 void draw_coverage(std::uint32_t *pixels, unsigned x, unsigned y, const std::uint8_t *coverage,
                    unsigned width, unsigned height, std::uint32_t foreground) noexcept;
+const std::uint8_t *atlas_for(unsigned style) noexcept
+{
+    return style == 1   ? font::atlas1
+           : style == 3 ? font::atlas3
+           : style == 4 ? font::atlas4
+                        : font::atlas2;
+}
 void draw_text(std::uint32_t *pixels, unsigned x, unsigned y, std::string_view value,
                unsigned scale, Color color) noexcept
 {
@@ -281,7 +291,7 @@ void draw_text(std::uint32_t *pixels, unsigned x, unsigned y, std::string_view v
     const unsigned height = term::text_metrics::height(scale);
     if (!width || x >= frame_width || y >= frame_height)
         return;
-    const auto *atlas = scale == 1 ? font::atlas1 : scale == 2 ? font::atlas2 : font::atlas3;
+    const auto *atlas = atlas_for(scale);
     const auto foreground = static_cast<std::uint32_t>(color);
     for (const char character : value)
     {
@@ -296,28 +306,17 @@ void draw_text(std::uint32_t *pixels, unsigned x, unsigned y, std::string_view v
 void draw_coverage(std::uint32_t *pixels, unsigned x, unsigned y, const std::uint8_t *coverage,
                    unsigned width, unsigned height, std::uint32_t foreground) noexcept
 {
+    if (x >= frame_width || y >= frame_height)
+        return;
+    const unsigned columns = std::min(width, frame_width - x),
+                   rows = std::min(height, frame_height - y);
+    for (unsigned row = 0; row < rows; ++row)
     {
-        for (unsigned row = 0; row < height && row < frame_height - y; ++row)
-        {
-            for (unsigned column = 0; column < width && column < frame_width - x; ++column)
-            {
-                const unsigned alpha = coverage[row * width + column];
-                if (!alpha)
-                    continue;
-                auto *bytes = reinterpret_cast<std::uint8_t *>(pixels);
-                auto *pixel = reinterpret_cast<std::uint32_t *>(
-                    bytes + tiled_byte_offset(x + column, y + row));
-                const auto background = *pixel;
-                std::uint32_t blended = 0xff000000;
-                for (unsigned shift = 0; shift < 24; shift += 8)
-                {
-                    const unsigned from = (background >> shift) & 255;
-                    const unsigned to = (foreground >> shift) & 255;
-                    blended |= ((from * (255 - alpha) + to * alpha + 127) / 255) << shift;
-                }
-                *pixel = blended;
-            }
-        }
+        auto *pixel = pixels + at(x, y + row);
+        const auto *alpha = coverage + static_cast<std::size_t>(row) * width;
+        for (unsigned column = 0; column < columns; ++column)
+            if (alpha[column])
+                pixel[column] = mix(pixel[column], foreground, alpha[column]);
     }
 }
 
@@ -348,15 +347,176 @@ void Canvas::rectangle(unsigned x, unsigned y, unsigned width, unsigned height,
     fill_rect(pixels_, x, y, width, height, color);
 }
 
-void Canvas::circle(unsigned center_x, unsigned center_y, unsigned radius, Color color) noexcept
+void Canvas::gradient(unsigned y, unsigned height, Color top, Color bottom) noexcept
 {
-    fill_circle(pixels_, center_x, center_y, radius, color);
+    for (unsigned row = 0; row < height && y + row < frame_height; ++row)
+        fill_rect(pixels_, 0, y + row, frame_width, 1,
+                  static_cast<Color>(mix(static_cast<std::uint32_t>(top),
+                                         static_cast<std::uint32_t>(bottom), row * 255 / height)));
 }
 
-void Canvas::triangle(unsigned center_x, unsigned top, unsigned half_width, unsigned height,
-                      Color color) noexcept
+void Canvas::rounded(unsigned x, unsigned y, unsigned width, unsigned height, unsigned radius,
+                     Color color) noexcept
 {
-    fill_triangle(pixels_, center_x, top, half_width, height, color);
+    radius = std::min({radius, max_radius, width / 2, height / 2});
+    if (x >= frame_width || y >= frame_height || !width || !height)
+        return;
+    fill_rect(pixels_, x, y + radius, width, height - 2 * radius, color);
+    if (!radius)
+        return;
+    fill_rect(pixels_, x + radius, y, width - 2 * radius, radius, color);
+    fill_rect(pixels_, x + radius, y + height - radius, width - 2 * radius, radius, color);
+    const auto *cells = corner(radius);
+    const auto ink = static_cast<std::uint32_t>(color);
+    for (unsigned row = 0; row < radius; ++row)
+        for (unsigned column = 0; column < radius; ++column)
+        {
+            const unsigned alpha = cells[row * radius + column];
+            const unsigned right = x + width - 1 - column, low = y + height - 1 - row;
+            blend_pixel(pixels_, x + column, y + row, ink, alpha);
+            blend_pixel(pixels_, right, y + row, ink, alpha);
+            blend_pixel(pixels_, x + column, low, ink, alpha);
+            blend_pixel(pixels_, right, low, ink, alpha);
+        }
+}
+
+void Canvas::outline(unsigned x, unsigned y, unsigned width, unsigned height, unsigned radius,
+                     unsigned thickness, Color color) noexcept
+{
+    radius = std::min({radius, max_radius, width / 2, height / 2});
+    if (width <= 2 * thickness || height <= 2 * thickness)
+        return;
+    const unsigned inner = radius > thickness ? radius - thickness : 0,
+                   band = std::max(radius, thickness), inside_width = width - 2 * thickness,
+                   inside_height = height - 2 * thickness;
+    const auto *outer_cells = corner(radius), *inner_cells = corner(inner);
+    const auto ink = static_cast<std::uint32_t>(color);
+    const auto draw = [&](unsigned column, unsigned row)
+    {
+        unsigned alpha = rounded_at(outer_cells, radius, width, height, column, row);
+        if (column >= thickness && row >= thickness && column < width - thickness &&
+            row < height - thickness)
+            alpha -= std::min(alpha, rounded_at(inner_cells, inner, inside_width, inside_height,
+                                                column - thickness, row - thickness));
+        blend_pixel(pixels_, x + column, y + row, ink, alpha);
+    };
+    for (unsigned row = 0; row < height; ++row)
+        if (row < band || row >= height - band)
+            for (unsigned column = 0; column < width; ++column)
+                draw(column, row);
+        else
+            for (unsigned column = 0; column < thickness; ++column)
+            {
+                draw(column, row);
+                draw(width - 1 - column, row);
+            }
+}
+
+void Canvas::glow(unsigned x, unsigned y, unsigned width, unsigned height, unsigned radius,
+                  unsigned spread, Color color, unsigned strength) noexcept
+{
+    spread = std::min(spread, 40U);
+    if (!spread || !width || !height)
+        return;
+    // Strength by squared distance from the rectangle's straight core.
+    static std::uint8_t fade[(40 + max_radius) * (40 + max_radius) + 1];
+    radius = std::min({radius, max_radius, width / 2, height / 2});
+    const unsigned reach = spread + radius;
+    for (unsigned distance = 0, square = 0; square <= reach * reach; ++square)
+    {
+        while ((distance + 1) * (distance + 1) <= square)
+            ++distance;
+        const unsigned out = distance > radius ? distance - radius : 0, left = spread - out;
+        fade[square] = static_cast<std::uint8_t>(strength * left * left / (spread * spread));
+    }
+    const int x0 = static_cast<int>(x + radius), x1 = static_cast<int>(x + width - radius) - 1,
+              y0 = static_cast<int>(y + radius), y1 = static_cast<int>(y + height - radius) - 1,
+              margin = static_cast<int>(reach);
+    const auto ink = static_cast<std::uint32_t>(color);
+    for (int py = std::max(0, y0 - margin);
+         py <= std::min(static_cast<int>(frame_height) - 1, y1 + margin); ++py)
+    {
+        const int dy = py < y0 ? y0 - py : py > y1 ? py - y1 : 0;
+        const bool middle = dy <= static_cast<int>(radius);
+        for (int px = std::max(0, x0 - margin);
+             px <= std::min(static_cast<int>(frame_width) - 1, x1 + margin); ++px)
+        {
+            if (middle && px == x0) // Under the shape itself nothing shows.
+                px = std::max(px, x1);
+            const int dx = px < x0 ? x0 - px : px > x1 ? px - x1 : 0;
+            const auto square = static_cast<unsigned>(dx * dx + dy * dy);
+            if (square <= reach * reach)
+                blend_pixel(pixels_, static_cast<unsigned>(px), static_cast<unsigned>(py), ink,
+                            fade[square]);
+        }
+    }
+}
+
+void Canvas::shade(Color color, unsigned alpha) noexcept
+{
+    const auto ink = static_cast<std::uint32_t>(color);
+    const std::uint32_t keep = 256 - std::min(alpha, 256U), add = 256 - keep;
+    // Two channels at a time: every pixel of the screen goes through here.
+    const std::uint32_t odd = ((ink >> 8) & 0x00ff00ffU) * add, even = (ink & 0x00ff00ffU) * add;
+    for (std::size_t i = 0; i < at(0, frame_height); ++i)
+    {
+        const auto pixel = pixels_[i];
+        pixels_[i] = ((((pixel & 0x00ff00ffU) * keep + even) >> 8) & 0x00ff00ffU) |
+                     ((((pixel >> 8) & 0x00ff00ffU) * keep + odd) & 0xff00ff00U) | 0xff000000U;
+    }
+}
+
+void Canvas::line(int x0, int y0, int x1, int y1, unsigned thickness, Color color) noexcept
+{
+    // In eighths of a pixel; a pixel's share is how many of its 4x4 parts are near enough.
+    const int half = static_cast<int>(thickness) * 4, pad = static_cast<int>(thickness) / 2 + 1;
+    const int ax = x0 * 8, ay = y0 * 8, vx = (x1 - x0) * 8, vy = (y1 - y0) * 8;
+    const long length = static_cast<long>(vx) * vx + static_cast<long>(vy) * vy;
+    for (int y = std::min(y0, y1) - pad; y <= std::max(y0, y1) + pad; ++y)
+        for (int x = std::min(x0, x1) - pad; x <= std::max(x0, x1) + pad; ++x)
+        {
+            unsigned inside = 0;
+            for (int part = 0; part < 16; ++part)
+            {
+                const long px = x * 8 + (part % 4) * 2 - 3 - ax,
+                           py = y * 8 + (part / 4) * 2 - 3 - ay;
+                const long along = std::clamp(px * vx + py * vy, 0L, length);
+                const long dx = length ? px * length - along * vx : px,
+                           dy = length ? py * length - along * vy : py;
+                const long reach = half * (length ? length : 1L);
+                inside += dx * dx + dy * dy <= reach * reach;
+            }
+            if (x >= 0 && y >= 0)
+                blend_pixel(pixels_, static_cast<unsigned>(x), static_cast<unsigned>(y),
+                            static_cast<std::uint32_t>(color), inside * 255U / 16U);
+        }
+}
+
+void Canvas::circle(unsigned center_x, unsigned center_y, unsigned radius, Color color) noexcept
+{
+    ring(center_x, center_y, radius, radius, color);
+}
+
+void Canvas::ring(unsigned center_x, unsigned center_y, unsigned radius, unsigned thickness,
+                  Color color) noexcept
+{
+    const int outer = static_cast<int>(radius) * 8, inner = outer - static_cast<int>(thickness) * 8,
+              reach = static_cast<int>(radius) + 1;
+    for (int y = -reach; y <= reach; ++y)
+        for (int x = -reach; x <= reach; ++x)
+        {
+            unsigned inside = 0;
+            for (int part = 0; part < 16; ++part)
+            {
+                const int px = x * 8 + (part % 4) * 2 - 3, py = y * 8 + (part / 4) * 2 - 3;
+                const int square = px * px + py * py;
+                inside += square <= outer * outer && (inner <= 0 || square >= inner * inner);
+            }
+            const int left = static_cast<int>(center_x) + x, top = static_cast<int>(center_y) + y;
+            if (left >= 0 && top >= 0)
+                blend_pixel(pixels_, static_cast<unsigned>(left), static_cast<unsigned>(top),
+                            static_cast<std::uint32_t>(color), inside * 255U / 16U);
+        }
 }
 
 namespace
@@ -613,12 +773,8 @@ bool Canvas::glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color
     const auto foreground = static_cast<std::uint32_t>(color);
     if (code_point >= 32 && code_point <= 126)
     {
-        draw_coverage(pixels_, x, y,
-                      (style == 1   ? font::atlas1
-                       : style == 3 ? font::atlas3
-                                    : font::atlas2) +
-                          (code_point - 32) * width * height,
-                      width, height, foreground);
+        draw_coverage(pixels_, x, y, atlas_for(style) + (code_point - 32) * width * height, width,
+                      height, foreground);
         return true;
     }
     const auto *first = std::begin(font::extra_codes), *last = std::end(font::extra_codes);
@@ -685,6 +841,66 @@ void read_asset_text(const char *path, std::span<char> destination,
     destination[length] = '\0';
 }
 
+namespace
+{
+// The screen's memory is 64 KiB blocks of 128x128 pixels, 15 across. Inside a block the pixels
+// are in 16-byte groups of 4 side by side, in this order.
+constexpr unsigned block_side = 128, blocks_across = frame_width / block_side,
+                   blocks_down = (frame_height + block_side - 1) / block_side,
+                   groups = block_side * block_side / 4;
+constexpr std::size_t block_bytes = 0x10000;
+constexpr unsigned tiled_offset(unsigned x, unsigned y) noexcept
+{
+    return ((y << 4) & 0x70U) ^ ((y << 5) & 0xf00U) ^ ((y << 9) & 0x1000U) ^ ((y << 8) & 0x4000U) ^
+           ((x << 2) & 0xcU) ^ ((x << 5) & 0x380U) ^ ((x << 4) & 0x400U) ^ ((x << 6) & 0x800U) ^
+           ((x << 9) & 0xa000U);
+}
+} // namespace
+
+void Presenter::changed(const std::uint32_t *now, const std::uint32_t *before) noexcept
+{
+    for (unsigned block = 0; block < blocks; ++block)
+    {
+        const auto first =
+            at(block % blocks_across * block_side, block / blocks_across * block_side);
+        for (unsigned row = 0; row < block_side; ++row)
+            if (std::memcmp(now + first + at(0, row), before + first + at(0, row), block_side * 4))
+            {
+                waiting_[0][block] = waiting_[1][block] = true;
+                break;
+            }
+    }
+}
+
+void Presenter::all() noexcept
+{
+    for (auto &buffer : waiting_)
+        buffer.fill(true);
+}
+
+unsigned Presenter::send(const std::uint32_t *frame, void *screen, unsigned buffer) noexcept
+{
+    static std::uint32_t order[groups];
+    if (!order[1])
+        for (unsigned y = 0; y < block_side; ++y)
+            for (unsigned x = 0; x < block_side; x += 4)
+                order[tiled_offset(x, y) / 16] = static_cast<std::uint32_t>(at(x, y));
+    unsigned sent = 0;
+    for (unsigned block = 0; block < blocks; ++block)
+    {
+        if (!std::exchange(waiting_[buffer][block], false))
+            continue;
+        const auto *from =
+            frame + at(block % blocks_across * block_side, block / blocks_across * block_side);
+        auto *to = static_cast<std::uint8_t *>(screen) + block * block_bytes;
+        for (unsigned group = 0; group < groups; ++group)
+            std::memcpy(to + static_cast<std::size_t>(group) * 16, from + order[group], 16);
+        flush_range(to, block_bytes);
+        ++sent;
+    }
+    return sent;
+}
+
 [[noreturn]] void run(DrawScene draw, std::string_view ready_message) noexcept
 {
     if (!verify_unique_ownership())
@@ -714,16 +930,28 @@ void read_asset_text(const char *path, std::span<char> destination,
     if (result < 0)
         halt("PS5Term: direct-memory mapping failed");
 
-    Canvas first{static_cast<std::uint32_t *>(mapped)};
-    auto *second_frame = static_cast<std::uint8_t *>(mapped) + frame_bytes;
-    Canvas second{reinterpret_cast<std::uint32_t *>(second_frame)};
-    draw(first);
-    draw(second);
-    flush_range(mapped, memory_bytes);
+    void *const screens[] = {mapped, static_cast<std::uint8_t *>(mapped) + frame_bytes};
+    // The frame being drawn and the one before it, with whole blocks at the bottom edge.
+    constexpr std::size_t scene_bytes = at(0, blocks_down * block_side) * sizeof(std::uint32_t);
+    void *scenes =
+        mmap(nullptr, scene_bytes * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (scenes == MAP_FAILED)
+        halt("PS5Term: insufficient memory");
+    auto *now = static_cast<std::uint32_t *>(scenes);
+    auto *before = now + scene_bytes / sizeof(std::uint32_t);
+    static Presenter presenter;
+    presenter.all();
+    {
+        Canvas canvas{now};
+        draw(canvas);
+    }
+    (void)presenter.send(now, screens[0], 0);
+    (void)presenter.send(now, screens[1], 1);
+    std::swap(now, before);
 
     std::array<VideoBuffer, 2> buffers{{
-        {mapped, nullptr, nullptr, nullptr},
-        {second_frame, nullptr, nullptr, nullptr},
+        {screens[0], nullptr, nullptr, nullptr},
+        {screens[1], nullptr, nullptr, nullptr},
     }};
     VideoAttribute attribute{};
     (void)sceVideoOutSetFlipRate(video, 0);
@@ -742,15 +970,23 @@ void read_asset_text(const char *path, std::span<char> destination,
     notify(ready_message);
 
     // Returning from main or calling exit crashes this launch context.
-    unsigned frame = 1;
+    // A frame that looks like the one before is not sent again, apart from one now and then.
+    constexpr unsigned longest_rest = 30;
+    unsigned buffer = 1, rested = 0;
+    std::int64_t flips = 1;
     for (;;)
     {
-        Canvas &next = (frame & 1) ? second : first;
-        draw(next);
-        flush_range((frame & 1) ? static_cast<void *>(second_frame) : mapped, frame_bytes);
-        (void)sceVideoOutSubmitFlip(video, static_cast<int>(frame & 1), 1, frame);
+        Canvas canvas{now};
+        draw(canvas);
+        presenter.changed(now, before);
+        if (presenter.send(now, screens[buffer], buffer) || ++rested >= longest_rest)
+        {
+            (void)sceVideoOutSubmitFlip(video, static_cast<int>(buffer), 1, ++flips);
+            buffer ^= 1U;
+            rested = 0;
+        }
+        std::swap(now, before);
         (void)sceVideoOutWaitVblank(video);
-        ++frame;
     }
 }
 } // namespace ps5::demo

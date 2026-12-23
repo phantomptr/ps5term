@@ -19,7 +19,7 @@ constexpr Theme themes[theme_count] = {
       {17, 24, 35},
       {34, 47, 62},
       {212, 224, 237},
-      {119, 140, 160},
+      {148, 168, 188},
       {89, 229, 206},
       {125, 175, 255},
       {38, 72, 112},
@@ -48,7 +48,7 @@ constexpr Theme themes[theme_count] = {
       {40, 42, 54},
       {68, 71, 90},
       {248, 248, 242},
-      {150, 160, 200},
+      {166, 175, 212},
       {189, 147, 249},
       {139, 233, 253},
       {68, 71, 110},
@@ -77,7 +77,7 @@ constexpr Theme themes[theme_count] = {
       {0, 43, 54},
       {30, 80, 94},
       {178, 190, 190},
-      {110, 135, 142},
+      {134, 158, 164},
       {52, 190, 178},
       {38, 139, 210},
       {7, 74, 92},
@@ -106,7 +106,7 @@ constexpr Theme themes[theme_count] = {
       {40, 40, 40},
       {80, 73, 69},
       {235, 219, 178},
-      {168, 153, 132},
+      {184, 169, 148},
       {142, 192, 124},
       {131, 165, 152},
       {69, 90, 100},
@@ -169,6 +169,18 @@ constexpr Color of(const unsigned char value[3]) noexcept
 } // namespace
 Color bg, surface, edge, text, muted, cyan, blue, selection_bg, hover_bg, red, amber;
 Color palette[8];
+Color raised, bg_top;
+Color blend(Color from, Color to, unsigned alpha) noexcept
+{
+    const auto a = static_cast<std::uint32_t>(from), b = static_cast<std::uint32_t>(to);
+    std::uint32_t out = 0xff000000U;
+    for (unsigned shift = 0; shift < 24; shift += 8)
+    {
+        const unsigned x = (a >> shift) & 255, y = (b >> shift) & 255;
+        out |= ((x * (255 - alpha) + y * alpha) / 255) << shift;
+    }
+    return static_cast<Color>(out);
+}
 std::string_view theme_name(unsigned theme) noexcept
 {
     switch (theme)
@@ -208,6 +220,9 @@ void apply_theme(unsigned theme) noexcept
     hover_bg = of(t.ui[8]);
     red = of(t.ui[9]);
     amber = of(t.ui[10]);
+    raised = blend(surface, edge, 130);
+    // High contrast stays plain black.
+    bg_top = active == theme_count - 1 ? bg : blend(bg, cyan, 14);
     const Color colours[8] = {muted, red, cyan, amber, blue, rgb(199, 153, 245), cyan, text};
     for (unsigned i = 0; i < 8; ++i)
         palette[i] = colours[i];

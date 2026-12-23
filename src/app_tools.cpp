@@ -73,7 +73,14 @@ void App::tools_activate(unsigned row) noexcept
         tools_notice_ = N_("Install Linux first: it is the first tool in this list");
         return;
     }
-    // The tab in front if it is idle, else another idle console tab, else a new one.
+    if (run_tool(tool.command))
+        tools_open_ = false;
+    else
+        tools_notice_ = tab_notice_;
+}
+// In the tab in front if it is idle, else another idle console tab, else a new one.
+bool App::run_tool(const char *command) noexcept
+{
     unsigned target = active_tab_;
     for (unsigned i = 0; i <= tabs_.size() && !connection_at(target).shell_idle(); ++i)
         if (!i || tabs_[i - 1])
@@ -81,15 +88,12 @@ void App::tools_activate(unsigned row) noexcept
     if (connection_at(target).shell_idle())
         switch_tab(target);
     else if (!new_tab(true))
-    {
-        tools_notice_ = tab_notice_;
-        return;
-    }
-    tools_open_ = false;
+        return false;
     tab_notice_ = ""; // New tab's hint is about something else.
-    tools_command_ = tool.command;
+    tools_command_ = command;
     tools_tab_ = active_tab_;
     tools_until_ = now_ + start_window;
+    return true;
 }
 // Runs the chosen tool once its tab's shell is ready (at once, unless the tab is new).
 void App::tick_tools() noexcept
@@ -153,43 +157,47 @@ void App::tools_click() noexcept
 }
 void App::draw_tools(ps5::demo::Canvas &c) noexcept
 {
-    const auto &panel = ui::tools_panel;
-    c.rectangle(to_unsigned(panel.x), to_unsigned(panel.y), to_unsigned(panel.w),
-                to_unsigned(panel.h), edge);
-    c.rectangle(to_unsigned(panel.x + 2), to_unsigned(panel.y + 2), to_unsigned(panel.w - 4),
-                to_unsigned(panel.h - 4), surface);
-    c.text(to_unsigned(panel.x + 24), to_unsigned(panel.y + 20), tr("TOOLS"), 2, text);
+    const auto &p = ui::tools_panel;
+    panel(c, p.x, p.y, p.w, p.h, overlay_opened());
+    c.text(to_unsigned(p.x + 32), to_unsigned(p.y + 24), tr("Tools"), 3, text);
     const bool pointing = pointer_shown_.alpha(now_) != 0;
     for (unsigned row = 0; row < ui::tools_rows; ++row)
     {
         const auto r = ui::tools_row(row);
         const auto tool = tool_at(row, tools_linux_);
         const bool usable = !tool.needs_linux || tools_linux_;
-        if (pointing ? r.contains(pointer_.x, pointer_.y) : row == tools_focus_)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h),
-                        hover_bg);
-        if (!pointing && row == tools_focus_)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), 4, to_unsigned(r.h), cyan);
+        const bool lit = pointing ? r.contains(pointer_.x, pointer_.y) : row == tools_focus_;
+        if (lit)
+            c.rounded(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 12,
+                      hover_bg);
+        if (lit && !pointing)
+            c.outline(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 12, 2,
+                      cyan);
         const char number[] = {static_cast<char>('1' + row), 0};
-        c.text(to_unsigned(r.x + 16), to_unsigned(r.y + 8), number, 2, muted);
-        c.text(to_unsigned(r.x + 64), to_unsigned(r.y + 8), tr(tool.title), 2,
+        c.rounded(to_unsigned(r.x + 14), to_unsigned(r.y + 15), 36, 36, 10, raised);
+        c.text(to_unsigned(r.x + 26), to_unsigned(r.y + 21), number, 4, usable ? cyan : muted);
+        const auto title = tr(tool.title), about = tr(tool.about);
+        c.text(to_unsigned(r.x + 68), to_unsigned(r.y + 8), title, fitting(title, 780),
                usable ? text : muted);
-        c.text(to_unsigned(r.x + 64), to_unsigned(r.y + 34), tr(tool.about), 1, muted);
+        c.text(to_unsigned(r.x + 68), to_unsigned(r.y + 38), about, fitting(about, 780, 2), muted);
         // The command itself, so the list also teaches what to type.
-        c.text(to_unsigned(r.x + r.w - 280), to_unsigned(r.y + 8),
-               usable ? std::string_view(tool.command) : tr("Needs Linux"), 2,
+        const auto side = usable ? std::string_view(tool.command) : tr("Needs Linux");
+        c.text(to_unsigned(r.x + r.w - 250), to_unsigned(r.y + 22), side, fitting(side, 240),
                usable ? cyan : amber);
     }
-    const unsigned foot = to_unsigned(panel.y + panel.h - 60);
-    c.text(to_unsigned(panel.x + 24), foot,
-           *tools_notice_ ? hint(tools_notice_, false)
-                          : tr("Runs in a console tab. Ctrl+C or L2+Circle stops it."),
-           2, *tools_notice_ ? amber : muted);
-    c.text(to_unsigned(panel.x + 24), foot + 30,
-           pick(hint(N_("Up / Down: choose   Enter: use   Esc: close   Ctrl+Shift+P: this list"),
-                     false),
-                tr("Click a command to use it; right-click closes"),
-                tr("D-pad: choose   Cross: use   Circle: close")),
-           1, muted);
+    const int foot = p.y + p.h - 98;
+    const auto note = *tools_notice_ ? tr(tools_notice_)
+                                     : tr("Opens in a tab. To stop it: L2 and Circle, or Ctrl+C.");
+    c.text(to_unsigned(p.x + 32), to_unsigned(foot), note, fitting(note, p.w - 64),
+           *tools_notice_ ? amber : muted);
+    if (last_input_ == InputKind::controller)
+        key_hints(c, p.x + 32, foot + 42,
+                  {{"D-pad", tr("Choose")}, {"Cross", tr("Open")}, {"Circle", tr("Close")}},
+                  p.x + p.w - 32);
+    else if (last_input_ == InputKind::keyboard)
+        key_hints(c, p.x + 32, foot + 42,
+                  {{"1-9", ""}, {"Enter", tr("Open")}, {"Esc", tr("Close")}}, p.x + p.w - 32);
+    else
+        key_hints(c, p.x + 32, foot + 42, {{"", tr("Click one to open it")}}, p.x + p.w - 32);
 }
 } // namespace term

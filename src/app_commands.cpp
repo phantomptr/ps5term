@@ -147,12 +147,9 @@ void App::commands_click() noexcept
 }
 void App::draw_commands(ps5::demo::Canvas &c) noexcept
 {
-    const auto &panel = ui::commands_panel;
-    c.rectangle(to_unsigned(panel.x), to_unsigned(panel.y), to_unsigned(panel.w),
-                to_unsigned(panel.h), edge);
-    c.rectangle(to_unsigned(panel.x + 2), to_unsigned(panel.y + 2), to_unsigned(panel.w - 4),
-                to_unsigned(panel.h - 4), surface);
-    c.text(to_unsigned(panel.x + 24), to_unsigned(panel.y + 20), tr("SAVED COMMANDS"), 2, text);
+    const auto &p = ui::commands_panel;
+    panel(c, p.x, p.y, p.w, p.h, overlay_opened());
+    c.text(to_unsigned(p.x + 32), to_unsigned(p.y + 24), tr("Saved commands"), 3, text);
     const bool pointing = pointer_shown_.alpha(now_) != 0;
     const bool armed = commands_armed_ && now_ < commands_armed_until_;
     const auto rows = static_cast<unsigned>(commands_.count()) + 1;
@@ -161,11 +158,12 @@ void App::draw_commands(ps5::demo::Canvas &c) noexcept
         const auto r = ui::commands_row(row);
         const bool lit = pointing ? r.contains(pointer_.x, pointer_.y) : row == commands_focus_;
         if (lit)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h),
-                        hover_bg);
-        if (!pointing && row == commands_focus_)
-            c.rectangle(to_unsigned(r.x), to_unsigned(r.y), 4, to_unsigned(r.h), cyan);
-        const unsigned ty = to_unsigned(r.y + 8);
+            c.rounded(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 10,
+                      hover_bg);
+        if (lit && !pointing)
+            c.outline(to_unsigned(r.x), to_unsigned(r.y), to_unsigned(r.w), to_unsigned(r.h), 10, 2,
+                      cyan);
+        const unsigned ty = to_unsigned(r.y + 10);
         if (!row)
         {
             const bool typed = !active_connection().native() && !editor().text().empty();
@@ -190,26 +188,30 @@ void App::draw_commands(ps5::demo::Canvas &c) noexcept
         const auto remove = ui::commands_remove(row);
         const bool waiting = armed && commands_armed_ == row;
         if (lit || waiting)
-            c.text(to_unsigned(remove.x + 16), ty,
-                   waiting ? tr("Remove?")
-                           : pick(tr("Remove (Del)"), tr("Remove"), tr("Remove (Square)")),
-                   2, waiting ? amber : muted);
+            c.text(to_unsigned(remove.x + 16), ty, waiting ? tr("Remove?") : tr("Remove"), 2,
+                   waiting ? amber : muted);
     }
-    const unsigned foot = to_unsigned(panel.y + panel.h - 64);
-    if (*commands_notice_)
-        c.text(to_unsigned(panel.x + 24), foot, commands_notice_, 2,
-               commands_problem_ ? red
-               : armed           ? amber
-                                 : cyan);
+    const int foot = p.y + p.h - 100;
+    const auto note = *commands_notice_
+                          ? std::string_view(commands_notice_)
+                          : tr("Choosing a command types it for you; press Enter to run it.");
+    c.text(to_unsigned(p.x + 32), to_unsigned(foot), note, fitting(note, p.w - 64),
+           !*commands_notice_  ? muted
+           : commands_problem_ ? red
+           : armed             ? amber
+                               : cyan);
+    const int right = p.x + p.w - 32;
+    if (last_input_ == InputKind::controller)
+        key_hints(c, p.x + 32, foot + 42,
+                  {{"D-pad", tr("Choose")},
+                   {"Cross", tr("Use")},
+                   {"Square", tr("Remove")},
+                   {"Circle", tr("Close")}},
+                  right);
+    else if (last_input_ == InputKind::keyboard)
+        key_hints(c, p.x + 32, foot + 42,
+                  {{"Enter", tr("Use")}, {"Delete", tr("Remove")}, {"Esc", tr("Close")}}, right);
     else
-        c.text(to_unsigned(panel.x + 24), foot,
-               tr("Choosing a command types it for you; press Enter to run it."), 2, muted);
-    c.text(to_unsigned(panel.x + 24), foot + 32,
-           pick(hint(N_("Up / Down: choose   Enter: use   Delete: remove   Esc: close   "
-                        "Ctrl+Shift+M: this list"),
-                     false),
-                tr("Click a command to use it; right-click closes"),
-                tr("D-pad: choose   Cross: use   Square: remove   Circle: close")),
-           1, muted);
+        key_hints(c, p.x + 32, foot + 42, {{"", tr("Click one to use it")}}, right);
 }
 } // namespace term

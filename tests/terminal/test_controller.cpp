@@ -322,7 +322,11 @@ struct AppTest
         assert(app.settings_focus_ == 9);
         assert(app.focused(ui::text_size_button));
         app.controller(0x4000, 0x4000);
-        assert(app.settings_open_ && app.text_style_ == 3);
+        assert(app.settings_open_ && app.text_style_ == 4); // medium: 20 pixels
+        assert(app.model_.columns() == 143 && app.model_.rows() == 24);
+        assert(app.grid().cell_width == 12 && app.grid().row_height == 24);
+        app.controller(0x4000, 0x4000);
+        assert(app.text_style_ == 3);
         assert(app.model_.columns() == 114 && app.model_.rows() == 19);
         assert(app.grid().cell_width == 15 && app.grid().row_height == 30);
         app.controller(0x4000, 0x4000);
@@ -334,10 +338,14 @@ struct AppTest
         }
         app.controller(0x4000, 0x4000);
         assert(!app.settings_open_);
-        assert(ui::settings_button_at(1400, 594) == ui::SettingsButton::toggle_linux);
-        assert(ui::settings_button_at(800, 654) == ui::SettingsButton::environments);
+        assert(ui::settings_button_at(ui::linux_switch.x + 5, ui::linux_switch.y + 5) ==
+               ui::SettingsButton::toggle_linux);
+        assert(
+            ui::settings_button_at(ui::environments_button.x + 5, ui::environments_button.y + 5) ==
+            ui::SettingsButton::environments);
         assert(ui::settings_button_at(1400, 730) == ui::SettingsButton::none);
-        assert(ui::settings_button_at(300, 654) == ui::SettingsButton::toggle_host_mount);
+        assert(ui::settings_button_at(ui::host_mount_switch.x + 5, ui::host_mount_switch.y + 5) ==
+               ui::SettingsButton::toggle_host_mount);
     }
     // Linux environments: focus skips what is not shown, every input acts and goes back, and
     // removing asks first. This host build has no Linux, so nothing really starts.
@@ -537,10 +545,13 @@ struct AppTest
         app.key(Key::enter);
         assert(app.ssh_enabled_ && app.settings_.ssh_enabled());
         std::uint64_t now = 10000000;
-        assert(ui::settings_button_at(1400, 180) == ui::SettingsButton::restart_ssh);
-        click(app, 1400, 180, now); // explicit SSH retry, distinct from local reconnect
+        assert(ui::settings_button_at(ui::ssh_retry.x + 5, ui::ssh_retry.y + 5) ==
+               ui::SettingsButton::restart_ssh);
+        click(app, ui::ssh_retry.x + 20, ui::ssh_retry.y + 10,
+              now); // explicit SSH retry, distinct from local reconnect
         assert(app.ssh_enabled_ && app.settings_focus_ == 3);
-        click(app, 1600, 180, now); // same setting with a mouse, no controller
+        click(app, ui::ssh_switch.x + 20, ui::ssh_switch.y + 10,
+              now); // same setting with a mouse, no controller
         assert(!app.ssh_enabled_ && !app.settings_.ssh_enabled());
         assert(rmdir(directory) == 0);
         app.key(Key::backtab); // reverse wrap: About, and forward again to Show password
@@ -568,11 +579,16 @@ struct AppTest
         app.feed("keyboard menu");
         app.key(Key::menu);
         assert(app.menu_open_);
-        // Focus starts on Tools; Copy and Paste cannot run yet, so they are skipped.
+        // One tab, no split: what needs more is not in the menu. Focus starts on Tools and goes
+        // round; Copy and Paste cannot run yet, so they are skipped.
+        assert(app.menu_count_ == 12);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::tools));
         app.key(Key::up);
-        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::saved_commands));
+        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::toggle_split));
         app.key(Key::down);
+        for (int i = 0; i < 4; ++i)
+            app.key(Key::down);
+        assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_text));
         app.key(Key::down);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::select_all));
         app.key(Key::enter);
@@ -631,6 +647,13 @@ struct AppTest
         move_to(app, x, y, 0, now);
         button(app, which, now);
         button(app, 0, now);
+    }
+    static void click_menu(App &app, ui::MenuItem item, std::uint64_t &now)
+    {
+        int row = 0;
+        while (app.menu_rows_.at(static_cast<std::size_t>(row)) != item)
+            ++row;
+        click(app, app.menu_.x + 20, app.menu_.y + 8 + ui::menu_item_height * row + 10, now);
     }
     // Settings > Keys and buttons, with each input alone; then the keys and hints follow.
     static void keys_screen()
@@ -781,9 +804,9 @@ struct AppTest
         new (&app.commands_) SavedCommands(directory.c_str(), path.c_str());
         std::uint64_t now = 10000000;
         app.now_ = now;
-        // Controller: L3 menu, up to the last item, Cross opens the list on its Save row.
+        // Controller: L3 menu, the second item, Cross opens the list on its Save row.
         app.controller(0x0002, 0x0002);
-        app.controller(0x0010, 0x0010);
+        app.controller(0x0040, 0x0040);
         assert(app.menu_focus_ == static_cast<unsigned>(ui::MenuItem::saved_commands));
         app.controller(0x4000, 0x4000);
         assert(app.commands_open_ && !app.menu_open_ && app.commands_focus_ == 0);
@@ -995,8 +1018,7 @@ struct AppTest
         // Copy (right-click menu) then middle-click paste into the editor.
         click(app, x1, y1, now, 2);
         assert(app.menu_open_);
-        auto copy = app.menu_;
-        click(app, copy.x + 20, copy.y + 4 + 44 + 10, now);
+        click_menu(app, ui::MenuItem::copy, now);
         assert(!app.menu_open_ && app.clipboard_.text() == "beta\nsecond");
         click(app, 900, 500, now, 4);
         assert(app.editor_.text() == "beta second");
@@ -1014,13 +1036,13 @@ struct AppTest
         app.key(Key::escape);
         assert(!app.selection_.active() && app.editor_.text() == "beta second");
         // Clicking the input line moves the text cursor.
-        click(app, 128 + text_metrics::cell_width * 4, 880, now);
+        click(app, 128 + text_metrics::input_cell * 4, 880, now);
         assert(app.editor_.cursor() == 4);
         // Keyboard copy/paste and Select all / Clear from the menu.
         app.key(Key::paste);
         assert(app.editor_.text() == "betasecond line second");
         click(app, 600, 400, now, 2);
-        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 3 + 10, now); // Select all
+        click_menu(app, ui::MenuItem::select_all, now);
         app.key(Key::copy);
         assert(app.clipboard_.text().substr(0, 28) == "alpha beta\nsecond line\nthird");
         // Circle closes the menu without clearing the editor.
@@ -1028,7 +1050,7 @@ struct AppTest
         app.controller(0x2000, 0x2000);
         assert(!app.menu_open_ && !app.editor_.text().empty());
         click(app, 600, 400, now, 2);
-        click(app, app.menu_.x + 20, app.menu_.y + 4 + 44 * 4 + 10, now); // Clear
+        click_menu(app, ui::MenuItem::clear, now);
         assert(!app.selection_.active());
         // Wheel scrolls output 3 lines a notch, a page with Shift.
         for (int i = 0; i < 100; ++i)
@@ -1043,18 +1065,19 @@ struct AppTest
         assert(app.scroll_ == 9);
         // On-screen keyboard: clicking a key types it; Shift/Delete buttons.
         app.editor_.clear();
-        click(app, 800, 170, now); // visible Keyboard button; no controller needed
+        click(app, ui::keyboard_button.x + 20, ui::keyboard_button.y + 10,
+              now); // visible Keyboard button; no controller needed
         assert(app.keyboard_);
         click(app, 84 + 147 * 2 + 50, 636 + 15, now); // '3'
-        click(app, 1190, 612, now);                   // Shift
+        click(app, ui::osk_shift.x + 20, ui::osk_shift.y + 10, now);
         click(app, 84 + 147 * 2 + 50, 636 + 15, now); // '#'
         assert(app.editor_.text() == "3#" && app.selected_ == 2);
-        click(app, 1300, 612, now); // Delete
+        click(app, ui::osk_delete.x + 20, ui::osk_delete.y + 10, now);
         assert(app.editor_.text() == "3");
         // Settings: open by clicking, speed buttons, right-click = back.
-        click(app, 800, 170, now);
+        click(app, ui::keyboard_button.x + 20, ui::keyboard_button.y + 10, now);
         assert(!app.keyboard_);
-        click(app, 1500, 168, now);
+        click(app, ui::settings_button.x + 20, ui::settings_button.y + 10, now);
         assert(app.settings_open_);
         auto speed = app.speed_;
         click(app, ui::speed_up_rect.x + 10, ui::speed_up_rect.y + 10, now);
@@ -1066,11 +1089,11 @@ struct AppTest
         click(app, 900, 500, now, 2);
         assert(!app.settings_open_ && !app.password_visible_);
         // Password modal is fully mouse-accessible, including confirmation/cancel.
-        click(app, 1500, 168, now);
+        click(app, ui::settings_button.x + 20, ui::settings_button.y + 10, now);
         app.password_entry_.begin();
         for (int i = 0; i < 8; ++i)
             click(app, 84 + 50, 636 + 15, now);
-        click(app, 1410, 615, now);
+        click(app, ui::osk_run.x + 20, ui::osk_run.y + 10, now);
         assert(app.password_entry_.confirming());
         click(app, ui::help_back.x + 10, ui::help_back.y + 10, now); // Cancel
         assert(!app.password_entry_.active() && app.settings_open_);

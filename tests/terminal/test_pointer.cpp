@@ -66,9 +66,9 @@ int main()
 
     // Input line: nearest character boundary, clamped to the text.
     assert(input_cursor(128, 0, 5) == 0 &&
-           input_cursor(128 + text_metrics::cell_width * 2 + text_metrics::cell_width / 2 + 1, 0,
+           input_cursor(128 + text_metrics::input_cell * 2 + text_metrics::input_cell / 2 + 1, 0,
                         5) == 3);
-    assert(input_cursor(1700, 0, 5) == 5 && input_cursor(20, 10, 200) == 10);
+    assert(input_cursor(1800, 0, 5) == 5 && input_cursor(20, 10, 200) == 10);
 
     // On-screen keyboard keys and the gaps between them.
     assert(key_at(84, keyboard_top) == 0 && key_at(84 + 147 + 10, keyboard_top + 35 + 5) == 13);
@@ -83,14 +83,17 @@ int main()
     assert(keyboard_top > 222 + 19 * 20 && key_rect(71).y + key_rect(71).h < 850);
 
     // Menu: kept on screen, items 44 px tall.
-    auto menu = menu_rect(1900, 1070);
+    auto menu = menu_rect(1900, 1070, menu_items);
     assert(menu.x + menu.w <= screen_width && menu.y + menu.h <= screen_height);
-    menu = menu_rect(500, 200);
-    assert(menu_item(menu, 510, 210) == MenuItem::tools);
-    assert(menu_item(menu, 510, 204 + 44 * 2 + 1) == MenuItem::paste);
-    assert(menu_item(menu, 510, 204 + 44 * 4 + 2) == MenuItem::clear);
-    assert(menu_item(menu, 499, 210) == MenuItem::none &&
-           menu_item(menu, 510, 201) == MenuItem::none);
+    menu = menu_rect(500, 200, 5);
+    assert(menu_row(menu, 510, 210) == 0 && menu_row(menu, 510, 208 + 44 * 2 + 1) == 2);
+    assert(menu_row(menu, 510, 208 + 44 * 5 - 1) == 4 && menu_row(menu, 510, 208 + 44 * 5) == -1);
+    assert(menu_row(menu, 499, 210) == -1 && menu_row(menu, 510, 201) == -1);
+    // Every action is in the menu once.
+    unsigned seen = 0;
+    for (const auto item : menu_order)
+        seen |= 1U << static_cast<unsigned>(item);
+    assert(seen == (1U << menu_items) - 1);
 
     // Wheel: 3 lines or a 12-line page per notch, within [0, max].
     assert(wheel_scroll(0, 1, false, 100) == 3 && wheel_scroll(0, 2, true, 100) == 24);
@@ -174,11 +177,28 @@ int main()
         assert(r.x >= 0 && r.x + r.w <= screen_width && r.y + r.h <= 1050);
     }
     assert(settings_button_at(900, 380) == SettingsButton::none);
-    assert(main_button_at(1500, 168, false) == MainButton::settings);
-    assert(main_button_at(1190, 612, false) == MainButton::none);
-    assert(main_button_at(1190, 612, true) == MainButton::shift);
-    assert(main_button_at(1300, 612, true) == MainButton::del);
-    assert(main_button_at(1400, 612, true) == MainButton::run);
+    const auto main_at = [](const Rect &r, bool keyboard)
+    { return main_button_at(r.x + r.w / 2, r.y + r.h / 2, keyboard); };
+    assert(main_at(settings_button, false) == MainButton::settings);
+    assert(main_at(keyboard_button, false) == MainButton::keyboard);
+    assert(main_at(interrupt_button, false) == MainButton::interrupt);
+    assert(main_at(reconnect_button, false) == MainButton::reconnect);
+    assert(main_at(osk_shift, false) == MainButton::none);
+    assert(main_at(osk_shift, true) == MainButton::shift);
+    assert(main_at(osk_delete, true) == MainButton::del);
+    assert(main_at(osk_run, true) == MainButton::run);
+    // The top bar: nothing covers anything else, and all of it is on the screen.
+    const Rect bar[] = {guide_button,  settings_button,  tab_button(0),   tab_button(1),
+                        tab_button(2), tab_button(3),    tools_button,    keyboard_button,
+                        split_button,  interrupt_button, reconnect_button};
+    for (const auto &a : bar)
+    {
+        assert(a.x >= 0 && a.x + a.w <= 1856 && a.y + a.h <= 202);
+        for (const auto &b : bar)
+            assert(&a == &b || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y ||
+                   b.y + b.h <= a.y);
+    }
+    assert(osk_shift.y >= 600 && osk_shift.y + osk_shift.h <= keyboard_top);
 
     // Speed preference round trip.
     char dir[] = "/tmp/ps5term-pointer-XXXXXX";

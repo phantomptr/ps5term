@@ -95,7 +95,7 @@ Cell cell_at(const Grid &grid, int px, int py) noexcept
 
 std::size_t input_cursor(int px, std::size_t offset, std::size_t size) noexcept
 {
-    constexpr int width = text_metrics::cell_width;
+    constexpr int width = text_metrics::input_cell;
     int col = px < 128 ? 0 : (px - 128 + width / 2) / width;
     std::size_t position = offset + static_cast<std::size_t>(col);
     return position < size ? position : size;
@@ -109,21 +109,18 @@ int key_at(int px, int py) noexcept
     return -1;
 }
 
-Rect menu_rect(int px, int py) noexcept
+Rect menu_rect(int px, int py, std::size_t rows) noexcept
 {
-    int height = static_cast<int>(menu_items) * menu_item_height + 8;
+    const int height = static_cast<int>(rows) * menu_item_height + 16;
     return {clamp(px, 0, screen_width - menu_width), clamp(py, 0, screen_height - height),
             menu_width, height};
 }
 
-MenuItem menu_item(const Rect &menu, int px, int py) noexcept
+int menu_row(const Rect &menu, int px, int py) noexcept
 {
-    if (!menu.contains(px, py) || py < menu.y + 4)
-        return MenuItem::none;
-    int index = (py - menu.y - 4) / menu_item_height;
-    if (index >= static_cast<int>(menu_items))
-        return MenuItem::none;
-    return static_cast<MenuItem>(index);
+    if (!menu.contains(px, py) || py < menu.y + 8 || py >= menu.y + menu.h - 8)
+        return -1;
+    return (py - menu.y - 8) / menu_item_height;
 }
 
 std::size_t wheel_scroll(std::size_t scroll, int wheel, bool page, std::size_t max) noexcept
@@ -382,7 +379,7 @@ EnvButton env_button_at(int px, int py) noexcept
 
 MainButton main_button_at(int px, int py, bool keyboard) noexcept
 {
-    if (settings_label.contains(px, py))
+    if (settings_button.contains(px, py))
         return MainButton::settings;
     if (keyboard_button.contains(px, py))
         return MainButton::keyboard;
