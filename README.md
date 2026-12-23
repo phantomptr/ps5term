@@ -22,7 +22,7 @@
 ---
 
 <p align="center">
-  <img src="docs/images/guide.png" alt="The Guide: what would you like to do?" width="720" />
+  <img src="site/assets/shots/guide.webp" alt="The Guide: what would you like to do?" width="720" />
 </p>
 
 ## Install
@@ -110,13 +110,13 @@ tried yet.
 
 ## A quick look
 
-Drawn by the app's own code on a computer (not console screenshots):
+On a PS5:
 
 <p align="center">
-  <img src="docs/images/terminal.png" alt="The terminal" width="720" />
-  <img src="docs/images/tools.png" alt="The Tools menu" width="720" />
-  <img src="docs/images/linux.png" alt="The Guide's page about the two kinds of Linux" width="720" />
-  <img src="docs/images/settings.png" alt="Settings" width="720" />
+  <img src="site/assets/shots/htop.webp" alt="htop in the built-in Linux" width="720" />
+  <img src="site/assets/shots/tools.webp" alt="The Tools menu" width="720" />
+  <img src="site/assets/shots/linux.webp" alt="The Guide's page about the two kinds of Linux" width="720" />
+  <img src="site/assets/shots/settings.webp" alt="Settings" width="720" />
 </p>
 
 ## Controls

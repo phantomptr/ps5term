@@ -1467,6 +1467,8 @@ code {
   background: var(--card);
 }
 .cmds dt code {
+  display: inline-block;
+  width: auto;
   direction: ltr;
   unicode-bidi: isolate;
   font-weight: 600;
@@ -1480,6 +1482,9 @@ code {
 }
 .card.pick {
   border-color: var(--accent);
+}
+.faq {
+  margin: 1.4rem 0 1rem;
 }
 .faq details {
   margin-bottom: 0.6rem;
