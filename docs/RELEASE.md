@@ -41,6 +41,20 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 
 Never replace a published asset. A fix is a new version with a new tag.
 
+## Release notes: 00.001.008
+
+- **A Guide for new users.** It opens the first time and asks what you would like to do: look at
+  the PS5's files, use Linux, connect from a computer, or learn the controls. Later it is at the
+  top of the screen. It also explains which Linux to choose and what to do when something goes
+  wrong.
+- **A new look.** Real buttons with icons, larger text, the controller's own symbols in the
+  hints, a tidier menu, and folders and errors in colour.
+- **Much smoother.** Drawing takes about a fifth of the time it did. A screen with text used to
+  drop to 30 frames a second; now it stays at 60.
+- **Easier to read on a TV:** a new medium text size, used for new installs. Others can choose it
+  in Settings → Text.
+- Plainer words throughout, in all 21 languages.
+
 ## Release notes: 00.001.007
 
 - **Your own keys and buttons.** Settings → Keys and buttons: choose an action, then press the
