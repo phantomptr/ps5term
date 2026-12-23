@@ -1737,20 +1737,21 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         // The titles tool is a PS5 program of its own: started by the loader, it sees the
         // internal drive's titles, which this app's sandbox hides, and may start one.
         static char run_word[] = "run", tool[] = "/data/ps5term/bin/ps5tool.elf",
-                    list_word[] = "games";
+                    titles[] = "/data/ps5term/bin/ps5titles.elf", list_word[] = "games";
         if (cmd == "launch" && argc != 2)
         {
             usage("launch TITLEID  (a PS5 title; games --all lists them)");
             return;
         }
-        if (!install_app_program("ps5tool.elf", tool))
+        const bool list = cmd == "games";
+        if (!install_app_program(list ? "ps5titles.elf" : "ps5tool.elf", list ? titles : tool))
         {
             diagnostic("this build has no titles tool\n", 1);
             return;
         }
-        std::array<char *, 4> words{run_word, tool, cmd == "games" ? list_word : argv[0],
-                                    cmd == "games" ? nullptr : argv[1]};
-        execute_command(cmd == "games" ? 3 : 4, words.data());
+        std::array<char *, 4> words{run_word, list ? titles : tool, list ? list_word : argv[0],
+                                    list ? nullptr : argv[1]};
+        execute_command(list ? 3 : 4, words.data());
         return;
     }
     if (cmd == "lx")

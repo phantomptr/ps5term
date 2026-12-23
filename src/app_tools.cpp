@@ -86,6 +86,7 @@ void App::tools_activate(unsigned row) noexcept
         return;
     }
     tools_open_ = false;
+    tab_notice_ = ""; // New tab's hint is about something else.
     tools_command_ = tool.command;
     tools_tab_ = active_tab_;
     tools_until_ = now_ + start_window;

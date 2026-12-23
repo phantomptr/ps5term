@@ -15,4 +15,8 @@ export PS5_PAYLOAD_SDK="$sdk"
 # The app hands this out to /data like lxrun; it is built from source and never committed.
 mkdir -p "$root/assets/backend"
 cp "$out/ps5tool.elf" "$root/assets/backend/ps5tool.elf"
-sha256sum "$out/ps5tool.elf"
+# The list alone, without the libraries that starting a title needs (see the source).
+"$sdk/bin/prospero-clang" -O1 -Wall -Wextra -Werror -Wno-unused-function -DPS5TOOL_LIST_ONLY \
+    -o "$out/ps5titles.elf" "$root/tooling/ps5-tools/ps5tool.c"
+cp "$out/ps5titles.elf" "$root/assets/backend/ps5titles.elf"
+sha256sum "$out/ps5tool.elf" "$out/ps5titles.elf"

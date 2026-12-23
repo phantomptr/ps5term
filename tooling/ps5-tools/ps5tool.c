@@ -20,11 +20,15 @@
 #include <unistd.h>
 #include "ps5tool_logic.h"
 
+/* PS5TOOL_LIST_ONLY builds ps5titles.elf: `games` alone, without the libraries starting a
+ * title needs, because one of them prints a line of its own as soon as it is loaded. */
+#ifndef PS5TOOL_LIST_ONLY
 /* The SDK ships these libraries without headers. */
 int sceUserServiceInitialize(const void *options);
 int sceUserServiceGetForegroundUser(uint32_t *user);
 int sceSystemServiceLaunchApp(const char *title_id, const char **argv,
                               struct ps5tool_launch_context *context);
+#endif
 
 #define APPMETA "/user/appmeta"
 #define MAX_TITLES 2048
@@ -129,6 +133,7 @@ static int games(void)
     return 0;
 }
 
+#ifndef PS5TOOL_LIST_ONLY
 static int launch(const char *id)
 {
     /* The check comes before anything is asked of the console; see ps5tool_launch_refusal.
@@ -171,14 +176,17 @@ static int launch(const char *id)
            why ? why : "");
     return 1;
 }
+#endif
 
 int main(int argc, char **argv)
 {
     int status = 2;
     if (argc == 2 && !strcmp(argv[1], "games"))
         status = games();
+#ifndef PS5TOOL_LIST_ONLY
     else if (argc == 3 && !strcmp(argv[1], "launch"))
         status = launch(argv[2]);
+#endif
     else
         printf("usage: ps5tool games            list installed titles: id, kind, name\n"
                "       ps5tool launch TITLEID   start a PS5 title (PS4 titles are refused)\n");
