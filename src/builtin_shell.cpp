@@ -586,7 +586,11 @@ void BuiltinShell::report(std::string_view message) noexcept
     }
     if (interactive_)
     {
+        if (programs_enabled_)
+            put_terminal("\033[31m");
         put_terminal(message);
+        if (programs_enabled_)
+            put_terminal("\033[0m");
         return;
     }
     const auto count = std::min(message.size(), errors_.size() - error_size_);
@@ -669,8 +673,10 @@ void BuiltinShell::complete_item() noexcept
     list_position_ = 0;
     if (interactive_)
     {
+        if (programs_enabled_)
+            put_terminal("\033[1;36m");
         put_terminal(cwd_.data());
-        put_terminal("$ ");
+        put_terminal(programs_enabled_ ? "\033[0m$ " : "$ ");
     }
 }
 void BuiltinShell::diagnostic(std::string_view message, int status) noexcept
@@ -1045,15 +1051,19 @@ void BuiltinShell::cat_next() noexcept
     if (state_ == State::idle || state_ == State::pending)
         exit_status_ = status;
 }
+// Colours are for the app's own tab, never for a pipe, a file or an SSH session.
+void BuiltinShell::append_colored(std::string_view value, std::string_view color) noexcept
+{
+    const bool plain = !programs_enabled_ || piping_ || redir_fd_ >= 0 || color.empty();
+    if (!plain)
+        append(color);
+    append(value);
+    if (!plain)
+        append("\033[0m");
+}
 // ---- ls ----
 void BuiltinShell::ls_print(const char *directory, const char *name) noexcept
 {
-    if (!ls_long_)
-    {
-        append(name);
-        append("\n");
-        return;
-    }
     std::array<char, 1024> full{};
     int n = directory ? std::snprintf(full.data(), full.size(), "%s/%s", directory, name)
                       : std::snprintf(full.data(), full.size(), "%s", name);
@@ -1061,7 +1071,20 @@ void BuiltinShell::ls_print(const char *directory, const char *name) noexcept
     {
     };
     char line[128];
-    if (n < 0 || static_cast<std::size_t>(n) >= full.size() || metadata(full.data(), &st) < 0)
+    const bool known = n >= 0 && static_cast<std::size_t>(n) < full.size() &&
+                       (ls_long_ || (programs_enabled_ && !piping_ && redir_fd_ < 0)) &&
+                       metadata(full.data(), &st) == 0;
+    const std::string_view color = !known                ? ""
+                                   : S_ISDIR(st.st_mode) ? "\033[1;34m"
+                                   : S_ISLNK(st.st_mode) ? "\033[36m"
+                                                         : "";
+    if (!ls_long_)
+    {
+        append_colored(name, color);
+        append("\n");
+        return;
+    }
+    if (!known)
     {
         append("?---------        ?        ?            ?                  ");
         append(name);
@@ -1102,7 +1125,7 @@ void BuiltinShell::ls_print(const char *directory, const char *name) noexcept
     std::snprintf(line, sizeof line, "%s %8u %8u %12s  %s  ", perms,
                   static_cast<unsigned>(st.st_uid), static_cast<unsigned>(st.st_gid), size, when);
     append(line);
-    append(name);
+    append_colored(name, color);
     append("\n");
 }
 // Names grow from the front of the buffer, their offsets from the back.
@@ -1466,14 +1489,28 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
         // Short first, one screen at any text size; the details by topic.
         const std::string_view topic = argc > 1 ? argv[1] : "";
         if (topic.empty())
-            append("Everyday:  ls  cd  cat  cp  mv  rm  mkdir  grep  du  ps  clear\n"
-                   "PS5:       games  launch TITLEID  notify TEXT  sysinfo  run PROGRAM\n"
-                   "Linux:     lx --install  then  lx  (Linux on the PS5's own CPU)\n"
-                   "Network:   web  share  mosh  tailscale\n"
-                   "\n"
-                   "More:      help files | text | system | ps5 | linux | network | shell\n"
-                   "Tab completes a name, Ctrl+R searches earlier lines. The Tools panel\n"
-                   "(Ctrl+Shift+P, or the L3 menu) starts these without typing.\n");
+        {
+            // The first word of a line that has one, in colour.
+            constexpr std::string_view text =
+                ("Everyday:  ls  cd  cat  cp  mv  rm  mkdir  grep  du  ps  clear\n"
+                 "PS5:       games  launch TITLEID  notify TEXT  sysinfo  run PROGRAM\n"
+                 "Linux:     lx --install  then  lx  (Linux on the PS5's own CPU)\n"
+                 "Network:   web  share  mosh  tailscale\n"
+                 "\n"
+                 "More:      help files | text | system | ps5 | linux | network | shell\n"
+                 "Tab completes a name, Ctrl+R searches earlier lines. The Tools panel\n"
+                 "(Ctrl+Shift+P, or the L3 menu) starts these without typing.\n"
+                 "New here? The Guide (F1, or the L3 menu) shows the first steps.\n");
+            for (std::size_t at = 0; at < text.size();)
+            {
+                const auto line = text.substr(at, text.find('\n', at) + 1 - at);
+                const auto title = line.find(":  ");
+                const auto split = title == std::string_view::npos ? 0 : title + 1;
+                append_colored(line.substr(0, split), split ? "\033[36m" : "");
+                append(line.substr(split));
+                at += line.size();
+            }
+        }
         else if (topic == "files")
             append("ls [-alh]  cat  cp  mv  rm [-f]  mkdir [-p]  rmdir  touch  chmod  stat\n"
                    "du [-shk]  pwd  cd  basename  dirname  sha256sum  xxd\n"

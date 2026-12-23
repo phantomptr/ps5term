@@ -746,6 +746,26 @@ int main()
         assert(a.exit_status() == 2 && !fs::exists(failed_redirect));
         fs::remove_all(glob);
     }
+    // Colours in the app's own tab only; a pipe, a file and other sessions get plain text.
+    {
+        const fs::path tint = fs::path(directory) / "tint";
+        fs::create_directories(tint / "folder");
+        std::ofstream(tint / "plain") << "text";
+        term::BuiltinShell tab(tint.string());
+        tab.enable_programs(true);
+        assert(run(tab, "ls").find("\033[1;34mfolder\033[0m\nplain\n") != std::string::npos);
+        assert(run(tab, "ls | cat").find("folder\nplain\n") != std::string::npos);
+        run(tab, "ls > listing");
+        std::ifstream listing(tint / "listing");
+        std::string first;
+        assert(std::getline(listing, first) && first == "folder");
+        assert(run(tab, "cat missing").find("\033[31mcat: ") != std::string::npos);
+        assert(run(tab, "help").find("\033[36mEveryday:\033[0m  ls") != std::string::npos);
+        term::BuiltinShell other(tint.string());
+        assert(run(other, "ls").find('\033') == std::string::npos);
+        assert(run(other, "help").find('\033') == std::string::npos);
+        fs::remove_all(tint);
+    }
     // Verify descriptor hygiene after all the pipe/redirect operations
     assert(descriptors() == before);
     fs::remove_all(directory);

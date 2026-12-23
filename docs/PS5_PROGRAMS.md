@@ -27,7 +27,7 @@ The PS5 has no pseudo-terminal (TTY) for programs, so PS5Term acts as the termin
 |---|---|
 | Normal output | Typing goes to PS5Term's line editor; **Enter** sends the line |
 | Full screen (the program switches screens, as ncurses does) | Each key goes straight to the program, arrows and function keys included |
-| **Ctrl+C** or the Interrupt button | Sends SIGINT |
+| **Ctrl+C** or the Stop button | Sends SIGINT |
 | Closing the tab, or Reconnect | Stops the program |
 | A launch that hangs | Ctrl+C gives the tab back; one tab launches at a time (a second waits its turn) |
 | Screen size | `COLUMNS` and `LINES` give the tab's size when it starts; it does not follow a later resize |

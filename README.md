@@ -21,112 +21,8 @@
 
 ---
 
-## What it does
-
-- **A native terminal** on the console's screen. Colours, Unicode and box drawing are
-  drawn at native 1080p, with tabs, split panes, search, selection and copy/paste.
-- **A built-in native shell** for the PS5's own files: `ls -alh`, `cat`, `cp`, `mv`,
-  `grep`, `sha256sum`, `xxd`, pipes, redirects, `;`, `&&` and `||`. Type `help`.
-  System commands: `ps`, `kill`, `uptime`, `free`, `nproc`, `sysinfo` and a read-only
-  `sysctl`.
-- **Less typing.** In the built-in shell, Tab finishes a command or a file name, and
-  Ctrl+R finds an earlier line as you type part of it. The lines you ran and the folder you
-  were in are there again the next time you open the app.
-- **PS5 commands.** `notify TEXT` puts a pop-up on the PS5's screen, `games` lists the
-  titles the app can see (homebrew in `/data/homebrew`, games on extended storage) and
-  `report` prints the facts a compatibility report asks for. Linux scripts get them through
-  `ps5`: `ps5 notify "backup done"`.
-- **A real Linux shell**, inside the app: a RISC-V Linux 6.12 guest with BusyBox,
-  `curl` with HTTPS, `nano`, `tmux`, `htop`, `jq` and `less`. Choose Start Linux
-  in Settings, or just connect over SSH. Files in `/mnt/data` persist (16 MiB at first;
-  grow it to 1, 2 or 4 GiB), and `/mnt/ps5` shows the PS5's `/data` (or everything the
-  app can see, if you choose that in Settings).
-- **Tools, without typing**: L3 → Tools on a controller, Ctrl+Shift+P on a keyboard, or the
-  Tools button starts Linux, the browser terminal, folder sharing, the title list and more.
-  Each row shows its command, so next time you can type it.
-- **PS5 programs in a tab**: `run /data/homebrew/bin/tool` starts a PS5 ELF program (ncurses
-  menus included) in the built-in shell's tab, through your ELF loader on port 9021. See
-  [docs/PS5_PROGRAMS.md](docs/PS5_PROGRAMS.md).
-- **Linux programs on the PS5's own CPU (experimental)**: `lx --install` fetches Alpine Linux
-  for x86-64, `lx` opens its shell and `lx apk add python3` runs one command; `lx --install
-  ubuntu`, `debian` or `fedora` adds those, opened with `lx --in ubuntu`; `lx --list` shows
-  what is installed and `lx --remove NAME` deletes one. No emulator is involved, so
-  it is much faster than the built-in Linux below; it needs the same ELF loader as `run`,
-  and has been tried on one console only. See
-  [tooling/native-linux/README.md](tooling/native-linux/README.md).
-- **Built on that Linux, in the built-in shell** (each fetched on first use, after
-  `lx --install`): `bash`; `web` for a terminal in any browser; `share` to make a folder a
-  network drive (WebDAV; tried with `curl` from a Mac, not yet with Finder or Windows); `mosh` for a
-  connection that survives Wi-Fi drops; `tailscale` to sign the console in to your Tailscale
-  network (signing in and reaching the console that way are not tried yet); `lx --export`
-  and `--import` to carry a whole system as one file. These run in PS5Term's own tabs, not
-  over SSH.
-- **Titles**: `games --all` lists every installed title and `launch TITLEID` starts a PS5
-  title (PS4 titles are refused). See [docs/PS5_TOOLS.md](docs/PS5_TOOLS.md).
-- **Crash reports for Linux programs**: when one crashes, PS5Term shows the file and offset it
-  crashed at and its likely callers, and keeps a full report under `/data/ps5term/crash`.
-- **Linux environments**: Settings → Linux environments installs and opens Alpine 3.23
-  (`apk`) or Ubuntu 24.04 LTS (`apt`), each in its own tab, with its packages kept on the
-  Linux disk. Make one the default for new Linux tabs, or remove it.
-- **SSH and SFTP** on port 2222, with the password shown in Settings or your own key:
-
-  ```sh
-  ssh -p 2222 linux@<PS5-IP>                # A real Linux shell; starts Linux if needed.
-  command ssh -T -p 2222 ps5term@<PS5-IP>   # The built-in native shell.
-  sftp -P 2222 ps5term@<PS5-IP>             # The PS5's own files.
-  ```
-
-  A command over SSH reads what you pipe to it, up to 512 KiB:
-  `command ssh -T -p 2222 ps5term@<PS5-IP> 'cat > /data/notes.txt' < notes.txt`.
-
-- **A QR code for your phone.** With SSH on, Settings shows a QR code of the SSH address:
-  scan it with a phone and its SSH app opens the connection. `qr TEXT` in the built-in
-  shell shows a code for any text or link.
-- **Your own keys.** Settings → Keys and buttons: choose an action, press its new key or
-  controller button. One that is taken swaps with it, and the hints on screen follow.
-- **Saved commands.** Keep the lines you run often and bring one back with a couple of
-  presses instead of typing it: actions menu → Saved commands (Ctrl+Shift+M). They live in
-  `/data/ps5term/commands`, one per line.
-- **Themes.** Settings → Theme changes the colours of the app and the terminal together:
-  PS5Term, Dracula, Solarized Dark, Gruvbox Dark or High contrast.
-- **Servers in Linux.** `linux-port add 8080` (built-in shell) opens a port on the PS5 to a
-  server running in Linux, so `python3 -m http.server 8080` there is reachable from your
-  computer. Up to eight ports, TCP or UDP; nothing is open until you add one.
-- **Chinese, Japanese and Korean in the terminal.** File names and program output in those
-  scripts are drawn, not replaced with marks.
-- **In your language.** All 21 languages of the website: English, Chinese (Simplified and
-  Traditional), Hindi, Spanish, Arabic, Bengali, Polish, Portuguese, Russian, Japanese, German,
-  French, Korean, Turkish, Vietnamese, Indonesian, Italian, Thai, Hungarian and Persian. It
-  follows the PS5's language; choose another in Settings → Language. Linux and its programs
-  stay as a normal Linux would be.
-- **Any input, alone.** A keyboard alone, a mouse alone, keyboard and mouse, or a
-  controller alone: every action works with each, and on-screen hints name the keys
-  of whatever you used last. See the [feature access matrix](docs/FEATURES.md).
-
-## What it doesn't do
-
-- The built-in shell is not a full POSIX shell: no other programs, job control or
-  scripts. Use the `linux` login or Start Linux for that.
-- Linux runs interpreted, so it suits shell work rather than heavy computation. Its
-  outbound IPv4 network goes through the app, and nothing can connect in to it unless you
-  open a port (`linux-port add 8080` in the built-in shell).
-  Changes outside `/mnt/data` reset when Linux stops.
-- The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
-  text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
-  app's own screens are translated into every language above).
-- Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far. `run` and
-  what builds on it (`lx`, `web`, `launch`...) have a fix for firmware 14.xx that we could not
-  try ourselves. Reports from other firmware are welcome.
-
-## A quick look
-
-Host-rendered previews of the actual app scene (not console screenshots):
-
 <p align="center">
-  <img src="docs/images/terminal.png" alt="The terminal" width="720" />
-  <img src="docs/images/tools.png" alt="The Tools menu" width="720" />
-  <img src="docs/images/keys.png" alt="Keys and buttons in Settings" width="720" />
-  <img src="docs/images/about.png" alt="About" width="720" />
+  <img src="docs/images/guide.png" alt="The Guide: what would you like to do?" width="720" />
 </p>
 
 ## Install
@@ -147,55 +43,99 @@ need an ELF loader on port 9021. Updating keeps your
 settings, SSH password and Linux files (they live in `/data/ps5term`).
 
 **Uninstalling:** the PS5 keeps `/data/ps5term` when the app is removed, and the Linux disk
-there can be several GiB. Before uninstalling, open Settings → Linux environments and storage,
+there can be several GiB. Before uninstalling, open Settings → Alpine, Ubuntu and disk space,
 stop Linux and choose **Delete Linux disk...** (and **Delete backup** if shown). Already
 uninstalled? Install PS5Term again, delete the disk the same way, then uninstall. What is left
 afterwards is a few small files (settings and SSH keys).
 
 ## Quick start
 
-1. Open PS5Term. The built-in shell is ready; type `help`, or open Tools (L3 → Tools, or
-   Ctrl+Shift+P).
-2. Open Settings (Options on the controller, Ctrl+Shift+S on a keyboard, or the
-   Settings button) and choose **Enable / disable SSH**. SSH is off by default and the
-   choice is saved on the console. Settings shows the connection command and the
-   password, and can change it.
-3. Choose **Start Linux** in Settings for a real Linux shell, or connect with
-   `ssh -p 2222 linux@<PS5-IP>`.
+1. Open PS5Term. The first time, a **Guide** asks what you would like to do; later it is at the
+   top of the screen.
+2. Type a command on the line at the bottom and press Enter. With a controller, Triangle opens
+   the on-screen keyboard and R2 runs the line. Try `ls`, then `help`.
+3. Press **Tools** to start Linux, open a terminal in your browser or share a folder without
+   typing.
+4. To connect from your computer, turn on SSH in **Settings**. It shows the command to type and
+   the password.
 
-Ghostty works with its default SSH features. In Warp, use `command ssh` for the
-`ps5term` login (see [terminal client compatibility](docs/TERMINAL_CLIENTS.md)). See
-[SSH setup and validation](docs/OWNED_SSH.md) and
-[controls and limitations of Linux](docs/SUBSYSTEM.md).
+The [user guide](docs/GUIDE.md) has the controls, first commands, which Linux to choose and what
+to do when something goes wrong.
+
+## What it does
+
+- **Your PS5's files**, with the usual commands: `ls`, `cat`, `cp`, `mv`, `grep`, `sha256sum`,
+  pipes and redirects. Tab finishes a name, Ctrl+R finds an earlier line.
+- **Linux at full speed** (experimental): `lx` runs Alpine, Ubuntu, Debian or Fedora on the
+  PS5's own processor, with their packages. It needs an ELF loader on port 9021 and has been
+  tried on one console only. [More](tooling/native-linux/README.md)
+- **A built-in Linux** that needs nothing else, with `curl`, `nano`, `tmux` and `htop`. It is
+  emulated, so slower. [More](docs/SUBSYSTEM.md)
+- **SSH and SFTP** on port 2222, with a password or your own key, and a QR code for your phone:
+
+  ```sh
+  ssh -p 2222 linux@<PS5-IP>                # A real Linux shell; starts Linux if needed.
+  command ssh -T -p 2222 ps5term@<PS5-IP>   # The PS5's own files and commands.
+  sftp -P 2222 ps5term@<PS5-IP>             # Copy files.
+  ```
+
+- **Tools without typing**: Linux, a terminal in any browser (`web`), a folder as a network
+  drive (`share`), `mosh`, `tailscale`, and the list of installed titles.
+- **PS5 programs in a tab**: `run /data/homebrew/bin/tool` starts a PS5 ELF program,
+  [full-screen ones included](docs/PS5_PROGRAMS.md); `launch TITLEID` starts a
+  [PS5 title](docs/PS5_TOOLS.md).
+- **Tabs, split panes, search, copy and paste, saved commands**, five themes and four text sizes.
+- **Any input, alone.** Every action works with a keyboard, a mouse or a controller, and you can
+  change the keys and buttons.
+- **21 languages**, following your PS5's.
+
+Everything it can do, and how with each input: [FEATURES.md](docs/FEATURES.md).
+`share` was tried with `curl`, not yet with Finder or Windows; signing in to `tailscale` is not
+tried yet.
+
+## What it doesn't do
+
+- The built-in shell is not a full POSIX shell: no other programs, job control or
+  scripts. Use the `linux` login or Start Linux for that.
+- Linux runs interpreted, so it suits shell work rather than heavy computation. Its
+  outbound IPv4 network goes through the app, and nothing can connect in to it unless you
+  open a port (`linux-port add 8080` in the built-in shell).
+  Changes outside `/mnt/data` reset when Linux stops.
+- The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
+  text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
+  app's own screens are translated into every language above).
+- Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far. `run` and
+  what builds on it (`lx`, `web`, `launch`...) have a fix for firmware 14.xx that we could not
+  try ourselves. Reports from other firmware are welcome.
+
+## A quick look
+
+Drawn by the app's own code on a computer (not console screenshots):
+
+<p align="center">
+  <img src="docs/images/terminal.png" alt="The terminal" width="720" />
+  <img src="docs/images/tools.png" alt="The Tools menu" width="720" />
+  <img src="docs/images/linux.png" alt="The Guide's page about the two kinds of Linux" width="720" />
+  <img src="docs/images/settings.png" alt="Settings" width="720" />
+</p>
 
 ## Controls
 
-These are the first ones; most can be changed in Settings → Keys and buttons.
+The hints at the bottom of the screen always show the keys of what you used last. The first
+ones to know:
 
-Keyboard: Shift+F10 (or the Menu key) opens the actions menu. Ctrl+Shift+S opens
-Settings, Ctrl+Shift+K the on-screen keyboard, Ctrl+Shift+Space selects text and
-Ctrl+Shift+1-4 shows a tab; these work everywhere. In a Linux program every F-key,
-F1-F12, goes to the program; in the built-in shell F4 is the keyboard, F5 reconnects
-and F6 opens Settings. Settings follows the screen with Tab/Shift+Tab or Up/Down, and
-F1 there opens About.
+| | Controller | Keyboard |
+|---|---|---|
+| On-screen keyboard | Triangle | F4 |
+| Run | R2 | Enter |
+| Stop a command | L2 + Circle | Ctrl+C |
+| Actions menu | L3 | Shift+F10 |
+| Settings | Options | F6 |
+| Guide | L3 → Guide | F1 |
 
-Controller:
-
-- Triangle opens or closes the keyboard; D-pad selects a key; Cross types it. Its
-  last two rows have Esc, Tab, Ctrl, Alt, arrows, PgUp, PgDn, Home, End, F1-F10, Del
-  and Ins. Ctrl and Alt apply to the next key; R3 Shift also shifts terminal keys
-  (Shift+Tab).
-- R2 sends Enter. With the keyboard closed, Cross runs entered text or opens
-  the keyboard for an empty line. Cross retries when shell startup has failed.
-- Square deletes; R3 switches case; L1/R1 are Up and Down, which browse history.
-- Circle closes the keyboard. Otherwise it cancels entered text in the built-in shell
-  and sends Esc in Linux. L2 + Circle interrupts. D-pad scrolls output while the
-  keyboard is closed; in a full-screen program it sends the arrows.
-- Options opens Settings. Cross toggles SSH, Triangle shows/hides the password,
-  Square changes the password, Circle goes back.
-
-Mouse: click any button or key, drag to select, right-click for the actions menu,
-middle-click to paste, and the wheel scrolls.
+While a Linux program runs, F-keys belong to it; Ctrl+Shift+S opens Settings and Ctrl+Shift+K the
+keyboard. Every control is in [FEATURES.md](docs/FEATURES.md), and most can be changed in
+Settings → Keys and buttons.
 
 ## Build and test
 
@@ -208,8 +148,8 @@ release build, its definitions and the checks to run first are in
 [releasing](docs/RELEASE.md); see also [testing](docs/TESTING.md) and
 [getting started](docs/GETTING_STARTED.md).
 
-The renderer uses bundled antialiased JetBrains Mono at native 1920x1080, with 16 px
-body text, 172 columns and 29 rows. It includes accented Latin, Greek, Cyrillic,
+The renderer uses bundled antialiased JetBrains Mono at native 1920x1080, at 12, 16, 20 and
+24 px (172 columns and 29 rows at 16 px). It includes accented Latin, Greek, Cyrillic,
 arrows and Powerline symbols; box and block characters are drawn to fill their cells.
 Regenerate the atlas with Pillow 12.0.0 and `tools/generate-font-atlas.py`. No console
 font dependency is required. The optional Bash 5.3.20 SDK link audit and Linux shell

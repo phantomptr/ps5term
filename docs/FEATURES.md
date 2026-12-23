@@ -1,5 +1,7 @@
 # Feature access and readiness
 
+New to PS5Term? Start with the [user guide](GUIDE.md).
+
 Every action works with a keyboard alone, a mouse alone (through the on-screen
 keyboard and buttons), a keyboard and mouse, or a controller alone. On-screen hints
 name the keys of the input used last: keyboard, mouse or controller.
@@ -9,6 +11,7 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Enter commands | Type, Enter | Keyboard button, click keys, Run | Triangle, D-pad/Cross, R2 |
 | Esc, Tab, Ctrl, Alt, arrows, page keys | The keys themselves | Last two rows of the on-screen keyboard | Last two rows; Ctrl and Alt apply to the next key, Shift (R3) to terminal keys |
 | Function keys, Del, Ins in programs | F1-F12 (with Shift/Ctrl/Alt), Delete, Insert, while a Linux program runs | On-screen F1-F10, Del, Ins | On-screen F1-F10, Del, Ins |
+| Guide: first steps, controls, first commands, which Linux, connecting, problems | F1 in the built-in shell; arrows, Enter, Esc closes | Guide button; click a topic or a button, right-click closes | L3 → Guide; D-pad, Cross opens, Circle goes back |
 | Settings | Ctrl+Shift+S; F6 in the built-in shell | Settings button | Options |
 | Navigate Settings | Tab/Shift+Tab or Up/Down; Enter/Space | Click the control | D-pad Up/Down; Cross activates focused control |
 | SSH on/off | Settings: focus Enable/disable SSH, Enter/Space | Toggle or Enable/disable SSH | Focus SSH, Cross |
@@ -16,13 +19,13 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Change password | F3 in Settings, type, Enter, confirm | Change password, click keys, Next/Save | Square in Settings, on-screen keyboard |
 | Cancel password edit | Esc | Cancel, or right-click | Circle |
 | Mouse speed | Left/Right in Settings, or focus -/+ | -/+ buttons | D-pad Left/Right |
-| Retry SSH server | F5 in Settings, or focus Retry SSH | Retry SSH button | Focus Retry SSH, Cross |
+| Restart the SSH server | F5 in Settings, or focus Restart SSH | Restart SSH button | Focus Restart SSH, Cross |
 | Start/stop Linux | Settings: focus Start/Stop Linux, Enter/Space | Start/Stop Linux button | Focus Start/Stop Linux, Cross |
-| Choose /mnt/ps5: /data or / | Settings: focus PS5 files, Enter/Space | PS5 files button | Focus PS5 files, Cross |
-| Linux environments (Alpine, Ubuntu): install, open, make default, remove | Settings: focus Linux environments, Enter; then Tab/arrows, Enter, Esc back | Linux environments button, then its buttons; right-click back | Focus Linux environments, Cross; D-pad, Cross, Circle back |
+| Choose /mnt/ps5: /data or / | Settings: focus Linux sees, Enter/Space | Linux sees button | Focus Linux sees, Cross |
+| Linux environments (Alpine, Ubuntu): install, open, make default, remove | Settings: focus Alpine, Ubuntu and disk space, Enter; then Tab/arrows, Enter, Esc back | Alpine, Ubuntu and disk space button, then its buttons; right-click back | Focus Alpine, Ubuntu and disk space, Cross; D-pad, Cross, Circle back |
 | Grow persistent storage to 1, 2 or 4 GiB | Linux environments: focus Grow to, Enter (Linux stopped) | Grow to button | Focus Grow to, Cross (Linux stopped) |
 | Delete the Linux disk or its backup (frees PS5 space; do it before uninstalling) | Linux environments: focus Delete, Enter twice | Delete button, twice | Focus Delete, Cross twice |
-| Run a PS5 program in the tab ([PS5_PROGRAMS.md](PS5_PROGRAMS.md)) | `run PATH [ARGS]` in the built-in shell; Ctrl+C interrupts | Interrupt button | L2+Circle interrupts |
+| Run a PS5 program in the tab ([PS5_PROGRAMS.md](PS5_PROGRAMS.md)) | `run PATH [ARGS]` in the built-in shell; Ctrl+C stops it | Stop button | L2+Circle stops it |
 | Tools: start Linux, the browser terminal, sharing, the title list and more without typing | Ctrl+Shift+P; Up/Down, Enter or 1-9, Esc closes | Tools button, or right-click → Tools; click a row, right-click closes | L3 → Tools; D-pad, Cross starts, Circle closes |
 | Linux programs on the PS5's own CPU, experimental ([README](../tooling/native-linux/README.md)) | `lx --install` (Alpine; also `ubuntu`, `debian`, `fedora`), then `lx`, `lx COMMAND` or `lx --in NAME` in the built-in shell | As for `run` | As for `run` |
 | Bash on the PS5's own CPU | `bash` in the built-in shell (needs `lx --install`; fetched on first use) | As for `run` | As for `run` |
@@ -34,15 +37,15 @@ name the keys of the input used last: keyboard, mouse or controller.
 | Copy a Linux system to a file and back (needs Alpine installed) | `lx --export NAME FILE.tar.gz`, `lx --import NAME FILE.tar.gz`, then `lx --in NAME` | As for `run` | As for `run` |
 | List every installed title; start a PS5 title ([PS5_TOOLS.md](PS5_TOOLS.md)) | `games --all`, `launch TITLEID` | As for `run` | As for `run` |
 | Change shortcuts and controller buttons ([below](#keys-and-buttons)) | Settings: focus Keys and buttons, Enter; choose one, Enter, press the new keys; Esc cancels | Keys and buttons; click one, then press its new key or button | Focus Keys and buttons, Cross; choose one, Cross, press the new button; Circle cancels |
-| Text size | Settings: focus Text, Enter | Text size button | Focus Text, Cross |
+| Text size | Settings: focus Text, Enter | Text button | Focus Text, Cross |
 | Language (Auto follows the PS5) | Settings: focus Language, Enter | Language button | Focus Language, Cross |
-| Reconnect | F5 in the built-in shell, or once Linux has stopped | Reconnect button; click twice to restart a running Linux | Cross when offline |
-| Interrupt command | Ctrl+C | Interrupt button | L2+Circle, or Ctrl then c |
+| Restart the shell | F5 in the built-in shell, or once Linux has stopped | Restart shell button; click twice to restart a running Linux | Cross when offline |
+| Stop a command | Ctrl+C | Stop button | L2+Circle, or Ctrl then c |
 | On-screen keyboard | Ctrl+Shift+K; F4 in the built-in shell | Keyboard button | Triangle |
 | Select text | Ctrl+Shift+Space; arrows/PgUp/PgDn move, Space starts here, Enter copies, Esc cancels | Drag; double/triple-click; in programs that use the mouse, Select text from the menu, then drag | L3 → Select text; D-pad/L1/R1 move, Square starts here, Cross copies, Circle cancels |
 | Copy/paste | Ctrl+Shift+C/V, Ctrl/Shift+Insert | Right-click menu; middle-click paste | L3 → Copy / Paste |
-| Actions menu (Select all, Clear, tabs, split, find) | Shift+F10 or Menu key; arrows, Enter; unavailable items are skipped | Right-click (outside the output in programs that use the mouse) | L3, D-pad, Cross |
-| New / Close tab | Ctrl+Shift+T / Ctrl+Shift+W | New tab / Close buttons | L3 → New tab / Close tab |
+| Actions menu (Select all, Clear, tabs, split, find) | Shift+F10 or Menu key; arrows, Enter; what makes no sense now is not shown | Right-click (outside the output in programs that use the mouse) | L3, D-pad, Cross |
+| New / Close tab | Ctrl+Shift+T / Ctrl+Shift+W | + after the tabs / x on the tab | L3 → New tab / Close tab |
 | Split / unsplit | Ctrl+Shift+E | Split / Unsplit button | L3 → Split / unsplit |
 | Focus other pane | Ctrl+Shift+O | Click its output, or right-click → Focus other pane | L3 → Focus other pane |
 | Resize split panes | Ctrl+Shift+Left / Right | Drag the divider between panes | L3 → Divider left / Divider right |
@@ -92,7 +95,8 @@ Controller, Remote Play and SSH paths were exercised on a phat console at firmwa
 13.60. Physical USB keyboard and mouse handling is covered by host regression tests
 only; a host test is not proof of PS5 device behavior.
 
-Text size cycles small, normal, and large and is saved between launches. In controller
+Text size cycles small, normal, medium and large and is saved between launches. A new
+install starts with medium, which is easier to read on a TV. In controller
 text selection, Square resets the anchor, L1/R1 page, and Circle cancels. Clipboard
 contents stay inside PS5Term. See [Linux environments and packages](SUBSYSTEM.md#linux-environments-and-packages).
 

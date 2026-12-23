@@ -66,6 +66,7 @@
       <nav class="nav" data-i18n-attr="aria-label:nav.sections" aria-label="Sections">
         <a href="#features" data-i18n="nav.features">Features</a>
         <a href="#guide" data-i18n="nav.guide">Get started</a>
+        <a href="#linux">Linux</a>
         <a href="#ssh" data-i18n="nav.ssh">SSH</a>
         <a href="#controls" data-i18n="nav.controls">Controls</a>
         <a href="#credits" data-i18n="nav.credits">Credits</a>
@@ -112,7 +113,7 @@
         </div>
         <div class="hero-stage">
           <figure class="shot console">
-            <img src="assets/shots/shell.webp" data-i18n-attr="alt:alt.shell" alt="PS5Term on a PS5: a Linux shell running uname, free, curl over HTTPS and df." width="1920" height="1080" />
+            <img src="assets/shots/guide.webp" data-i18n-attr="alt:app.q" alt="What would you like to do?" width="1920" height="1080" />
           </figure>
         </div>
       </div>
@@ -174,7 +175,7 @@
             <span class="num">2</span>
             <div>
               <h3 data-i18n="guide.s2.title">Open PS5Term</h3>
-              <p data-i18n="guide.s2.text">Launch it from your homebrew launcher. The built-in shell is ready; type <b>help</b>.</p>
+              <p data-i18n="guide.s2.text2">Launch it from your homebrew launcher. A <b>Guide</b> opens the first time: choose what you would like to do, or press Start typing. It is always at the top of the screen.</p>
             </div>
           </li>
           <li class="step">
@@ -188,10 +189,49 @@
             </div>
           </li>
         </ol>
+        <h3 class="sub" data-i18n="app.cmds">First commands</h3>
+        <dl class="cmds">
+          <div><dt><code>ls</code></dt><dd data-i18n="app.c1">Show the files in this folder</dd></div>
+          <div><dt><code>cd /data/homebrew</code></dt><dd data-i18n="app.c2">Go to another folder</dd></div>
+          <div><dt><code>cat FILE</code></dt><dd data-i18n="app.c3">Show what is in a text file</dd></div>
+          <div><dt><code>cp FILE COPY</code></dt><dd data-i18n="app.c4">Copy a file; mv moves it, rm deletes it</dd></div>
+          <div><dt><code>games</code></dt><dd data-i18n="app.c5">List your homebrew and games</dd></div>
+          <div><dt><code>help</code></dt><dd data-i18n="app.c6">Every command, by topic</dd></div>
+        </dl>
       </div>
     </section>
 
-    <section class="section" id="ssh" aria-labelledby="ssh-title">
+    <section class="section" id="linux" aria-labelledby="linux-title">
+      <div class="wrap">
+        <p class="kicker">Linux</p>
+        <h2 id="linux-title" data-i18n="app.two">Two kinds of Linux</h2>
+        <p class="section-lead" data-i18n="app.pick">Start with the first one if you use an ELF loader. If not, take the second.</p>
+        <div class="grid community two">
+          <div class="card pick">
+            <h3 data-i18n="app.fast">Linux on the PS5's processor</h3>
+            <ul class="ticks">
+              <li data-i18n="app.a1">Fast: runs at full speed</li>
+              <li data-i18n="app.a2">Alpine, Ubuntu, Debian or Fedora</li>
+              <li data-i18n="app.a3">Thousands of programs to install</li>
+              <li data-i18n="app.a4">Needs an ELF loader on port 9021</li>
+              <li data-i18n="app.a5">Opened with the command lx</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3 data-i18n="app.slow">Built-in Linux</h3>
+            <ul class="ticks">
+              <li data-i18n="app.b1">Works right away, nothing else needed</li>
+              <li data-i18n="app.b2">Slower: good for a quick job</li>
+              <li data-i18n="app.b3">Has curl, nano, tmux and htop</li>
+              <li data-i18n="app.b4">Open it from your computer over SSH</li>
+              <li data-i18n="app.b5">Keeps the files in /mnt/data</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="ssh" aria-labelledby="ssh-title">
       <div class="wrap">
         <p class="kicker" data-i18n="ssh.kicker">From your computer</p>
         <h2 id="ssh-title" data-i18n="ssh.title">SSH and SFTP on port 2222</h2>
@@ -216,7 +256,7 @@
       </div>
     </section>
 
-    <section class="section alt" id="controls" aria-labelledby="controls-title">
+    <section class="section" id="controls" aria-labelledby="controls-title">
       <div class="wrap">
         <p class="kicker" data-i18n="controls.kicker">Controls</p>
         <h2 id="controls-title" data-i18n="controls.title">Keyboard, mouse or controller</h2>
@@ -241,6 +281,20 @@
         <figure class="shot console below">
           <img src="assets/shots/keys.webp" data-i18n-attr="alt:alt.keys" alt="Settings, Keys and buttons: every shortcut and controller button that can be changed." width="1920" height="1080" loading="lazy" />
         </figure>
+      </div>
+    </section>
+
+    <section class="section alt" id="help" aria-labelledby="help-title">
+      <div class="wrap">
+        <h2 id="help-title" data-i18n="app.wrong">If something goes wrong</h2>
+        <div class="faq">
+          <details><summary data-i18n="app.p1">A command does not stop</summary><p data-i18n="app.f1">Press L2 and Circle together, or Ctrl+C.</p></details>
+          <details><summary data-i18n="app.p2">It says the ELF loader is missing</summary><p data-i18n="app.f2">Start your ELF loader (port 9021) and try again. The built-in Linux works without it.</p></details>
+          <details><summary data-i18n="app.p3">The text is too small</summary><p data-i18n="app.f3">Settings, Text: choose medium or large.</p></details>
+          <details><summary data-i18n="app.p4">The shell does not answer</summary><p data-i18n="app.f4">Press Restart shell at the top.</p></details>
+          <details><summary data-i18n="app.p5">My computer cannot connect</summary><p data-i18n="app.f5">SSH must be on, and both must be on the same network.</p></details>
+        </div>
+        <p class="extras"><a class="btn small" href="https://discord.gg/fzK3xddtrM">Discord</a> <a class="btn small" href="https://github.com/phantomptr/ps5term/issues">GitHub</a></p>
       </div>
     </section>
 

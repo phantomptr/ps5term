@@ -123,7 +123,7 @@ int main()
 
     if (connection.native())
     {
-        assert(contains(model, "Native PTY shell ready"));
+        assert(contains(model, "Ready."));
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         connection.tick(model, 2);
 
@@ -144,7 +144,7 @@ int main()
     }
     else
     {
-        assert(contains(model, "no PTY or external loader required"));
+        assert(contains(model, "Ready. Type help"));
         assert(connection.submit("id"));
         assert(!connection.submit("help"));
         connection.tick(model, 2);
@@ -169,7 +169,7 @@ int main()
         term::Connection fallback(refused);
         fallback.tick(basic, 1);
         assert(!fallback.native());
-        assert(basic.cell(1, 0).codepoints[0] == 'B');
+        assert(basic.cell(1, 0).codepoints[0] == 'R' && basic.cell(3, 0).codepoints[0] == '/');
     }
     std::puts("built-in connection tests passed");
 }

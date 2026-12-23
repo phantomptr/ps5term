@@ -201,6 +201,7 @@ class BuiltinShell
     void cat_next() noexcept;
     void ls_next() noexcept;
     void ls_flush() noexcept;
+    void append_colored(std::string_view value, std::string_view color) noexcept;
     void ls_print(const char *directory, const char *name) noexcept;
     void copy_step() noexcept;
     void hash_step() noexcept;

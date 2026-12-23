@@ -240,7 +240,7 @@ void App::guide_key(Key k, char ch) noexcept
     else if (k == Key::up || k == Key::backtab || k == Key::down || k == Key::tab)
     {
         const bool back = k == Key::up || k == Key::backtab;
-        if (guide_item_)
+        if (guide_item_ && actions)
             guide_item_ = 1 + (guide_item_ - 1 + (back ? actions - 1 : 1U)) % actions;
         else
             guide_topic_ = (guide_topic_ + (back ? topics - 1 : 1U)) % topics;

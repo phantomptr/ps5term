@@ -23,7 +23,6 @@
 #include <new>
 #include <span>
 #include <string_view>
-#include <sys/mman.h>
 #include <utility>
 
 extern "C"
@@ -34,6 +33,8 @@ extern "C"
                                       std::int64_t *physical_address);
     int sceKernelMapDirectMemory(void **address, std::size_t length, int protection, int flags,
                                  std::int64_t physical_address, std::size_t alignment);
+    int sceKernelMapNamedFlexibleMemory(void **address, std::size_t length, int protection,
+                                        int flags, const char *name);
     int sceKernelSendNotificationRequest(std::uint32_t device, void *request, std::size_t size,
                                          int blocking);
     int sceKernelUsleep(std::uint32_t microseconds);
@@ -859,17 +860,19 @@ constexpr unsigned tiled_offset(unsigned x, unsigned y) noexcept
 
 void Presenter::changed(const std::uint32_t *now, const std::uint32_t *before) noexcept
 {
-    for (unsigned block = 0; block < blocks; ++block)
-    {
-        const auto first =
-            at(block % blocks_across * block_side, block / blocks_across * block_side);
-        for (unsigned row = 0; row < block_side; ++row)
-            if (std::memcmp(now + first + at(0, row), before + first + at(0, row), block_side * 4))
-            {
-                waiting_[0][block] = waiting_[1][block] = true;
-                break;
-            }
-    }
+    // Both frames in the order they lie in memory, a block's width of a row at a time. (Not
+    // memcmp: the console's goes byte by byte.)
+    for (unsigned y = 0; y < blocks_down * block_side; ++y)
+        for (unsigned x = 0; x < blocks_across; ++x)
+        {
+            const auto *a = now + at(x * block_side, y), *b = before + at(x * block_side, y);
+            std::uint32_t different = 0;
+            for (unsigned i = 0; i < block_side; ++i)
+                different |= a[i] ^ b[i];
+            if (different)
+                waiting_[0][y / block_side * blocks_across + x] =
+                    waiting_[1][y / block_side * blocks_across + x] = true;
+        }
 }
 
 void Presenter::all() noexcept
@@ -933,9 +936,9 @@ unsigned Presenter::send(const std::uint32_t *frame, void *screen, unsigned buff
     void *const screens[] = {mapped, static_cast<std::uint8_t *>(mapped) + frame_bytes};
     // The frame being drawn and the one before it, with whole blocks at the bottom edge.
     constexpr std::size_t scene_bytes = at(0, blocks_down * block_side) * sizeof(std::uint32_t);
-    void *scenes =
-        mmap(nullptr, scene_bytes * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (scenes == MAP_FAILED)
+    // Not mmap: its raw system call ends an app here (tools/build.sh checks for those).
+    void *scenes = nullptr;
+    if (sceKernelMapNamedFlexibleMemory(&scenes, scene_bytes * 2, 3, 0, "PS5TermScreen") != 0)
         halt("PS5Term: insufficient memory");
     auto *now = static_cast<std::uint32_t *>(scenes);
     auto *before = now + scene_bytes / sizeof(std::uint32_t);

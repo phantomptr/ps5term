@@ -147,7 +147,7 @@ bool Connection::try_native(TerminalModel &model) noexcept
     pty_child_ = result.child;
     native_ = true;
     model.feed("\033[20l"); // PTY supplies its own line discipline.
-    model.feed("Native PTY shell ready.\r\n");
+    model.feed("Ready.\r\n");
     return true;
 }
 void Connection::tick_native(TerminalModel &model) noexcept
@@ -325,8 +325,7 @@ void Connection::tick(TerminalModel &model, std::uint64_t now) noexcept
             resize(static_cast<unsigned>(model.columns()), static_cast<unsigned>(model.rows()));
             return;
         }
-        model.feed("Built-in console ready. Type help for commands.\n"
-                   "Basic command mode; no PTY or external loader required.\n\n");
+        model.feed("Ready. Type help for the commands.\n\n");
         builtin_.submit("");
         state_ = State::ready;
         status_ = N_("Built-in shell ready");
