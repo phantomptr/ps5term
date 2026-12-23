@@ -1,6 +1,7 @@
 {
   "alt.about": "PS5Term 的「關於」畫面：版本、致謝和免責聲明。",
   "alt.htop": "在 PS5 上的 PS5Term 中，Linux 裡執行的 htop。",
+  "alt.keys": "設定中的「按鍵與按鈕」：所有可更改的快速鍵和手把按鈕。",
   "alt.settings": "PS5Term 的設定：SSH 伺服器、Linux、滑鼠速度和文字大小。",
   "alt.shell": "PS5 上的 PS5Term：Linux shell 正在執行 uname、free、走 HTTPS 的 curl 和 df。",
   "badges.cost": "<b>0</b> 成本：免費且開源",
@@ -31,7 +32,7 @@
   "controls.kb.text": "照常輸入。<b>Shift+F10</b> 開啟動作選單，<b>Ctrl+Shift+S</b> 開啟設定。在 Linux 程式中，所有 F 鍵都歸程式使用。",
   "controls.kb.title": "鍵盤",
   "controls.kicker": "操作",
-  "controls.lead": "手邊有什麼就用什麼。螢幕上的提示會顯示你最後使用的裝置的按鍵。",
+  "controls.lead": "手邊有什麼就用什麼。螢幕上的提示會顯示你最後使用的裝置的按鍵。也可以在設定中更改這些按鍵。",
   "controls.mouse.text": "點擊任何按鈕或螢幕按鍵，拖曳來選取，按右鍵開啟選單，按中鍵貼上。",
   "controls.mouse.title": "滑鼠",
   "controls.pad.text": "<b>Triangle</b> 開啟螢幕鍵盤，<b>R2</b> 執行，<b>L3</b> 開啟動作選單，<b>Options</b> 開啟設定。它的鍵盤有 Esc、Tab、Ctrl、方向鍵和 F1–F10。",

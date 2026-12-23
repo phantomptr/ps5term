@@ -1,6 +1,7 @@
 {
   "alt.about": "A tela Sobre do PS5Term: versão, créditos e aviso legal.",
   "alt.htop": "htop rodando no Linux dentro do PS5Term em um PS5.",
+  "alt.keys": "Configurações, Teclas e botões: todos os atalhos e botões do controle que podem ser mudados.",
   "alt.settings": "As configurações do PS5Term: servidor SSH, Linux, velocidade do mouse e tamanho do texto.",
   "alt.shell": "PS5Term em um PS5: um shell Linux rodando uname, free, curl via HTTPS e df.",
   "badges.cost": "<b>0</b> de custo: grátis e de código aberto",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Digite como sempre. <b>Shift+F10</b> abre o menu de ações, <b>Ctrl+Shift+S</b> as configurações. Em um programa Linux, toda tecla F é do programa.",
   "controls.kb.title": "Teclado",
   "controls.kicker": "Controles",
-  "controls.lead": "Use o que você tiver. As dicas na tela mostram as teclas do que você usou por último.",
+  "controls.lead": "Use o que você tiver. As dicas na tela mostram as teclas do que você usou por último. Você pode mudá-las nas Configurações.",
   "controls.mouse.text": "Clique em qualquer botão ou tecla na tela, arraste para selecionar, clique com o botão direito para o menu e com o do meio para colar.",
   "controls.mouse.title": "Mouse",
   "controls.pad.text": "<b>Triangle</b> abre o teclado na tela, <b>R2</b> executa, <b>L3</b> abre as ações e <b>Options</b> as configurações. O teclado dele tem Esc, Tab, Ctrl, setas e F1–F10.",

@@ -1443,3 +1443,9 @@ code {
 .section-lead + .tour-row {
   margin-top: 36px;
 }
+
+/* A picture under a row of cards. */
+.shot.below {
+  margin: 28px auto 0;
+  max-width: 960px;
+}

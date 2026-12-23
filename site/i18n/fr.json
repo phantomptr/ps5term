@@ -1,6 +1,7 @@
 {
   "alt.about": "L'écran À propos de PS5Term : version, crédits et avertissement.",
   "alt.htop": "htop dans Linux, dans PS5Term, sur une PS5.",
+  "alt.keys": "Paramètres, Touches et boutons : tous les raccourcis et boutons de manette modifiables.",
   "alt.settings": "Les paramètres de PS5Term : serveur SSH, Linux, vitesse de la souris et taille du texte.",
   "alt.shell": "PS5Term sur une PS5 : un shell Linux qui lance uname, free, curl en HTTPS et df.",
   "badges.cost": "<b>0</b> coût : gratuit et open source",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Tape comme d'habitude. <b>Shift+F10</b> ouvre le menu d'actions, <b>Ctrl+Shift+S</b> les paramètres. Dans un programme Linux, chaque touche F appartient au programme.",
   "controls.kb.title": "Clavier",
   "controls.kicker": "Commandes",
-  "controls.lead": "Utilise ce que tu as. Les indications à l'écran nomment les touches de ce que tu as utilisé en dernier.",
+  "controls.lead": "Utilise ce que tu as. Les indications à l'écran nomment les touches de ce que tu as utilisé en dernier. Tu peux les changer dans les Paramètres.",
   "controls.mouse.text": "Clique sur n'importe quel bouton ou touche à l'écran, fais glisser pour sélectionner, clic droit pour le menu et clic du milieu pour coller.",
   "controls.mouse.title": "Souris",
   "controls.pad.text": "<b>Triangle</b> ouvre le clavier à l'écran, <b>R2</b> exécute, <b>L3</b> ouvre les actions et <b>Options</b> les paramètres. Son clavier a Esc, Tab, Ctrl, les flèches et F1–F10.",

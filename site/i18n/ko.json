@@ -1,6 +1,7 @@
 {
   "alt.about": "PS5Term의 정보 화면: 버전, 크레딧, 면책 조항.",
   "alt.htop": "PS5의 PS5Term 안 Linux에서 실행 중인 htop.",
+  "alt.keys": "설정의 키와 버튼: 바꿀 수 있는 모든 단축키와 컨트롤러 버튼.",
   "alt.settings": "PS5Term의 설정: SSH 서버, Linux, 마우스 속도, 글자 크기.",
   "alt.shell": "PS5의 PS5Term: Linux 셸에서 uname, free, HTTPS로 curl, df를 실행하는 모습.",
   "badges.cost": "<b>0</b>원: 무료 오픈 소스",
@@ -31,7 +32,7 @@
   "controls.kb.text": "평소처럼 입력하세요. <b>Shift+F10</b>은 동작 메뉴, <b>Ctrl+Shift+S</b>는 설정을 엽니다. Linux 프로그램 안에서는 모든 F 키가 그 프로그램의 것입니다.",
   "controls.kb.title": "키보드",
   "controls.kicker": "조작",
-  "controls.lead": "가지고 있는 것을 쓰세요. 화면의 안내는 마지막으로 사용한 기기의 키를 보여 줍니다.",
+  "controls.lead": "가지고 있는 것을 쓰세요. 화면의 안내는 마지막으로 사용한 기기의 키를 보여 줍니다. 키는 설정에서 바꿀 수 있습니다.",
   "controls.mouse.text": "버튼이나 화면 키를 클릭하고, 드래그로 선택하고, 오른쪽 클릭으로 메뉴, 가운데 클릭으로 붙여 넣기.",
   "controls.mouse.title": "마우스",
   "controls.pad.text": "<b>Triangle</b>은 화면 키보드, <b>R2</b>는 실행, <b>L3</b>은 동작 메뉴, <b>Options</b>는 설정을 엽니다. 이 키보드에는 Esc, Tab, Ctrl, 방향키, F1–F10이 있습니다.",

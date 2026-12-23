@@ -1,6 +1,7 @@
 {
   "alt.about": "La pantalla Acerca de de PS5Term: versión, créditos y aviso legal.",
   "alt.htop": "htop en Linux dentro de PS5Term en una PS5.",
+  "alt.keys": "Ajustes, Teclas y botones: todos los atajos y botones del mando que se pueden cambiar.",
   "alt.settings": "Los ajustes de PS5Term: servidor SSH, Linux, velocidad del ratón y tamaño del texto.",
   "alt.shell": "PS5Term en una PS5: una shell de Linux ejecutando uname, free, curl por HTTPS y df.",
   "badges.cost": "<b>0</b> coste: gratis y de código abierto",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Escribe como siempre. <b>Shift+F10</b> abre el menú de acciones y <b>Ctrl+Shift+S</b> los ajustes. En un programa de Linux, cada tecla F es del programa.",
   "controls.kb.title": "Teclado",
   "controls.kicker": "Controles",
-  "controls.lead": "Usa lo que tengas. Las pistas en pantalla nombran las teclas de lo último que usaste.",
+  "controls.lead": "Usa lo que tengas. Las pistas en pantalla nombran las teclas de lo último que usaste. Puedes cambiarlas en Ajustes.",
   "controls.mouse.text": "Haz clic en cualquier botón o tecla en pantalla, arrastra para seleccionar, clic derecho para el menú y clic central para pegar.",
   "controls.mouse.title": "Ratón",
   "controls.pad.text": "<b>Triangle</b> abre el teclado en pantalla, <b>R2</b> ejecuta, <b>L3</b> abre las acciones y <b>Options</b> los ajustes. Su teclado tiene Esc, Tab, Ctrl, flechas y F1–F10.",

@@ -1,6 +1,7 @@
 {
   "alt.about": "Ekran Informacje w PS5Term: wersja, podziękowania i zastrzeżenia.",
   "alt.htop": "htop działający w Linuksie wewnątrz PS5Term na PS5.",
+  "alt.keys": "Ustawienia, Klawisze i przyciski: wszystkie skróty i przyciski kontrolera, które można zmienić.",
   "alt.settings": "Ustawienia PS5Term: serwer SSH, Linux, szybkość myszy i rozmiar tekstu.",
   "alt.shell": "PS5Term na PS5: powłoka Linuksa uruchamia uname, free, curl przez HTTPS i df.",
   "badges.cost": "<b>0</b> kosztów: darmowy i otwartoźródłowy",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Pisz jak zwykle. <b>Shift+F10</b> otwiera menu akcji, <b>Ctrl+Shift+S</b> Ustawienia. W programie Linuksa każdy klawisz F należy do programu.",
   "controls.kb.title": "Klawiatura",
   "controls.kicker": "Sterowanie",
-  "controls.lead": "Używaj tego, co masz. Podpowiedzi na ekranie pokazują klawisze tego, czego użyłeś ostatnio.",
+  "controls.lead": "Używaj tego, co masz. Podpowiedzi na ekranie pokazują klawisze tego, czego użyłeś ostatnio. Możesz je zmienić w Ustawieniach.",
   "controls.mouse.text": "Kliknij dowolny przycisk lub klawisz ekranowy, przeciągnij, by zaznaczyć, kliknij prawym przyciskiem, by otworzyć menu, a środkowym, by wkleić.",
   "controls.mouse.title": "Mysz",
   "controls.pad.text": "<b>Triangle</b> otwiera klawiaturę ekranową, <b>R2</b> uruchamia, <b>L3</b> otwiera akcje, a <b>Options</b> Ustawienia. Jej klawiatura ma Esc, Tab, Ctrl, strzałki i F1–F10.",

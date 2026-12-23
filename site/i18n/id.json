@@ -1,6 +1,7 @@
 {
   "alt.about": "Layar Tentang di PS5Term: versi, kredit, dan penafian.",
   "alt.htop": "htop berjalan di Linux di dalam PS5Term pada PS5.",
+  "alt.keys": "Pengaturan, Tombol: semua pintasan dan tombol kontroler yang bisa diubah.",
   "alt.settings": "Pengaturan PS5Term: server SSH, Linux, kecepatan mouse, dan ukuran teks.",
   "alt.shell": "PS5Term di PS5: shell Linux menjalankan uname, free, curl lewat HTTPS, dan df.",
   "badges.cost": "<b>0</b> biaya: gratis dan open source",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Ketik seperti biasa. <b>Shift+F10</b> membuka menu aksi, <b>Ctrl+Shift+S</b> membuka Pengaturan. Dalam program Linux, semua tombol F milik program itu.",
   "controls.kb.title": "Papan ketik",
   "controls.kicker": "Kontrol",
-  "controls.lead": "Gunakan yang Anda punya. Petunjuk di layar menampilkan tombol dari yang terakhir Anda pakai.",
+  "controls.lead": "Gunakan yang Anda punya. Petunjuk di layar menampilkan tombol dari yang terakhir Anda pakai. Anda bisa mengubahnya di Pengaturan.",
   "controls.mouse.text": "Klik tombol apa pun atau tombol di layar, seret untuk memilih, klik kanan untuk menu, dan klik tengah untuk menempel.",
   "controls.mouse.title": "Mouse",
   "controls.pad.text": "<b>Triangle</b> membuka papan ketik layar, <b>R2</b> menjalankan, <b>L3</b> membuka aksi, dan <b>Options</b> membuka Pengaturan. Papan ketiknya punya Esc, Tab, Ctrl, panah, dan F1–F10.",

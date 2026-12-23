@@ -1,6 +1,7 @@
 {
   "alt.about": "PS5Term の「情報」画面：バージョン、クレジット、免責事項。",
   "alt.htop": "PS5 の PS5Term 内の Linux で動く htop。",
+  "alt.keys": "設定の「キーとボタン」：変更できるすべてのショートカットとコントローラーのボタン。",
   "alt.settings": "PS5Term の設定：SSH サーバー、Linux、マウスの速度、文字サイズ。",
   "alt.shell": "PS5 で動く PS5Term：Linux シェルで uname、free、HTTPS 経由の curl、df を実行。",
   "badges.cost": "<b>0</b> 円：無料でオープンソース",
@@ -31,7 +32,7 @@
   "controls.kb.text": "いつもどおり入力できます。<b>Shift+F10</b> でアクションメニュー、<b>Ctrl+Shift+S</b> で設定を開きます。Linux のプログラム内では、F キーはすべてそのプログラムのものです。",
   "controls.kb.title": "キーボード",
   "controls.kicker": "操作",
-  "controls.lead": "手元にあるものを使ってください。画面のヒントは、最後に使ったもののキーを表示します。",
+  "controls.lead": "手元にあるものを使ってください。画面のヒントは、最後に使ったもののキーを表示します。キーは設定で変更できます。",
   "controls.mouse.text": "ボタンや画面上のキーをクリック、ドラッグで選択、右クリックでメニュー、中クリックで貼り付け。",
   "controls.mouse.title": "マウス",
   "controls.pad.text": "<b>Triangle</b> で画面キーボード、<b>R2</b> で実行、<b>L3</b> でアクション、<b>Options</b> で設定を開きます。このキーボードには Esc、Tab、Ctrl、矢印キー、F1–F10 があります。",

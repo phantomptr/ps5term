@@ -1,6 +1,7 @@
 {
   "alt.about": "Màn hình Giới thiệu của PS5Term: phiên bản, ghi công và tuyên bố miễn trừ.",
   "alt.htop": "htop chạy trong Linux bên trong PS5Term trên PS5.",
+  "alt.keys": "Cài đặt, Phím và nút: mọi phím tắt và nút tay cầm có thể đổi.",
   "alt.settings": "Cài đặt của PS5Term: máy chủ SSH, Linux, tốc độ chuột và cỡ chữ.",
   "alt.shell": "PS5Term trên PS5: một shell Linux chạy uname, free, curl qua HTTPS và df.",
   "badges.cost": "<b>0</b> đồng: miễn phí và mã nguồn mở",
@@ -31,7 +32,7 @@
   "controls.kb.text": "Gõ như bình thường. <b>Shift+F10</b> mở menu thao tác, <b>Ctrl+Shift+S</b> mở Cài đặt. Trong một chương trình Linux, mọi phím F đều thuộc về chương trình đó.",
   "controls.kb.title": "Bàn phím",
   "controls.kicker": "Điều khiển",
-  "controls.lead": "Có gì dùng nấy. Gợi ý trên màn hình hiện phím của thiết bị bạn dùng gần nhất.",
+  "controls.lead": "Có gì dùng nấy. Gợi ý trên màn hình hiện phím của thiết bị bạn dùng gần nhất. Bạn có thể đổi chúng trong Cài đặt.",
   "controls.mouse.text": "Bấm vào bất kỳ nút hay phím trên màn hình nào, kéo để chọn, chuột phải để mở menu và chuột giữa để dán.",
   "controls.mouse.title": "Chuột",
   "controls.pad.text": "<b>Triangle</b> mở bàn phím ảo, <b>R2</b> để chạy, <b>L3</b> mở thao tác và <b>Options</b> mở Cài đặt. Bàn phím ảo có Esc, Tab, Ctrl, phím mũi tên và F1–F10.",
