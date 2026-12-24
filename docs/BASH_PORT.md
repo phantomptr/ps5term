@@ -65,7 +65,7 @@ Do not reproduce its parser inside the limited built-in shell.
 A Bash port addresses shell-language compatibility. Warp's current remote extension
 requires Linux/macOS, Bash/Zsh and other OS facilities; a native PS5 Bash binary
 cannot run its Linux/macOS companion server. Plain SSH remains the immediate path:
-`command ssh root@192.168.86.99` opts out of the legacy wrapper. Enhanced integration
+`command ssh root@192.168.1.50` opts out of the legacy wrapper. Enhanced integration
 needs its own interoperability test and must not be advertised as solved.
 
 Sources: [GNU patches](https://ftp.gnu.org/gnu/bash/bash-5.3-patches/),

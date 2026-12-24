@@ -21,9 +21,9 @@ signatures or authentication.
 ## Logins
 
 ```sh
-ssh -p 2222 linux@192.168.86.99            # A real Linux shell with its own PTY.
-ssh -p 2222 linux@192.168.86.99 'uname -a' # A command, with exact bytes and exit status.
-command ssh -T -p 2222 ps5term@192.168.86.99  # The built-in native shell.
+ssh -p 2222 linux@192.168.1.50            # A real Linux shell with its own PTY.
+ssh -p 2222 linux@192.168.1.50 'uname -a' # A command, with exact bytes and exit status.
+command ssh -T -p 2222 ps5term@192.168.1.50  # The built-in native shell.
 ```
 
 Both names use the same password and keys; the name only selects where the session
@@ -110,7 +110,7 @@ Enable the native SFTP candidate with:
 
 ```sh
 APP_DEFINITIONS='PS5TERM_OWNED_SSH PS5TERM_OWNED_SFTP' bash tools/build.sh Folder
-sftp -P 2222 ps5term@192.168.86.99
+sftp -P 2222 ps5term@192.168.1.50
 ```
 
 The owned distribution omits unused legacy SSH/shell payloads and packages these
@@ -185,8 +185,8 @@ From your computer, enroll your existing **public** key over an authenticated SS
 exec channel (enter the password shown in Settings):
 
 ```sh
-command ssh -T -p 2222 ps5term@192.168.86.99 "ssh-key-add $(cat ~/.ssh/id_ed25519.pub)"
-command ssh -T -p 2222 -i ~/.ssh/id_ed25519 ps5term@192.168.86.99
+command ssh -T -p 2222 ps5term@192.168.1.50 "ssh-key-add $(cat ~/.ssh/id_ed25519.pub)"
+command ssh -T -p 2222 -i ~/.ssh/id_ed25519 ps5term@192.168.1.50
 ```
 
 To remove that authorization, send the same public key with `ssh-key-remove`.

@@ -61,7 +61,7 @@ script. Its later `exit` can also close the connection.
 From the **local Mac shell**, bypass Warp's SSH wrapper:
 
 ```sh
-command ssh root@192.168.86.99
+command ssh root@192.168.1.50
 ```
 
 Use the port shown in Settings (`-p 2222` if applicable). Warp documents

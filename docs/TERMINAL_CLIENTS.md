@@ -37,13 +37,13 @@ POSIX shell on a real PTY in the guest, with resize, signals and terminfo for xt
 screen and tmux; other `TERM` values are treated as `xterm-256color`:
 
 ```sh
-ssh -p 2222 linux@192.168.86.99
+ssh -p 2222 linux@192.168.1.50
 ```
 
 For the PS5's own files, use the unwrapped SSH executable and no PTY:
 
 ```sh
-command ssh -T -p 2222 ps5term@192.168.86.99
+command ssh -T -p 2222 ps5term@192.168.1.50
 ```
 
 The built-in interpreter is not POSIX sh/Bash; remote integration scripts containing
