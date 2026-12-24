@@ -127,5 +127,6 @@ keyboard input, independently installed commands, and disabling
 SSH with an active session. The disable test is deferred because the user asked
 to keep SSH on.
 
-Behavior across rest mode and after closing the app is not yet hardware verified.
+After rest mode the app opens its SSH port again by itself (since 00.001.009; tested on a
+pretend PS5, not yet on a real one). Behavior after closing the app is not yet hardware verified.
 No store release should claim verified 13.60 support before these checks pass.

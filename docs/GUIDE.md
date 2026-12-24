@@ -62,8 +62,8 @@ PS5Term has two, and you can use both.
 | From your computer | Only inside PS5Term | Over SSH, as `linux` |
 | Your files | Kept in the installed system | Keep them in `/mnt/data` |
 
-Start with the first one if you use an ELF loader. If not, take the second. In both, type
-`exit` to leave. More: [the fast one](../tooling/native-linux/README.md),
+Start with the first one if you use an ELF loader. If not, take the second. To
+leave, type `exit` in the fast one and `poweroff` in the built-in one. More: [the fast one](../tooling/native-linux/README.md),
 [the built-in one](SUBSYSTEM.md).
 
 ## Connect from a computer or phone

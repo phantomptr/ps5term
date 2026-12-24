@@ -24,9 +24,9 @@ On the console, open Settings with F6, click Settings, or press Options. Choose
 
 Close Settings with Esc, Back, or Circle to see the guest console. Enter commands
 using a keyboard or Triangle's on-screen keyboard and R2. Reopen Settings and
-choose **Stop Linux / return to PS5** to stop the guest and release its memory.
-Reconnect restarts a stopped environment; a running Linux asks you to click twice,
-because it is restarted. The bundled root disk is temporary: **changes outside
+choose **Stop Linux** to stop the guest and release its memory. Typing `poweroff` in it
+does the same: the tab then shows the PS5 shell again. (`exit` only starts a new prompt.)
+**Restart shell** restarts Linux; it asks you to click twice while Linux is running. The bundled root disk is temporary: **changes outside
 `/mnt/data` are lost when stopped or the app closes**.
 
 The default `PS5TERM_LINUX_PERSISTENCE` build adds a separate 16 MiB ext2 volume
@@ -232,7 +232,7 @@ with `chroot`; the kernel stays PS5Term's. Nothing unverified is unpacked.
 
 - **Open** (or **Install and open**) starts Linux if needed and opens a new tab running
   `ps5term-env open <name>`: a first open downloads and unpacks it there, with progress.
-  `exit` ends that tab's shell; Reconnect opens it again.
+  `exit` ends that tab's shell; **Restart shell** opens it again.
 - **Make default** chooses where new Linux tabs and `linux@` SSH logins start. Commands sent
   over SSH (`ssh -p 2222 linux@ps5 'cmd'`) still run in Base, as scripts expect. If the
   default cannot start, the tab stays in Base with a one-line reason.

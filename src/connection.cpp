@@ -255,14 +255,15 @@ void Connection::tick_linux(TerminalModel &model) noexcept
         // Only this tab's shell ended (exit); Linux itself still runs.
         model.feed("\r\n[Linux shell ended]\r\n");
         state_ = State::failed;
-        status_ = N_("Linux shell ended; Reconnect opens a new one");
+        status_ = N_("This Linux shell has ended. Restart shell opens a new one.");
         return;
     }
     if (transport_.eof() || transport_.failed())
     {
-        model.feed("\r\n[Linux guest stopped]\r\n");
+        if (guest_peer_)
+            model.feed("\r\n[Linux guest stopped]\r\n");
         state_ = State::failed;
-        status_ = N_("Linux guest stopped; Reconnect retries");
+        status_ = N_("Linux has stopped. Start it again in Settings.");
         if (!guest_peer_)
             linux_vm_.stop();
         return;
@@ -288,8 +289,9 @@ void Connection::tick(TerminalModel &model, std::uint64_t now) noexcept
                 state_ = State::failed;
                 status_ =
                     guest_peer_->alive()
-                        ? N_("Linux shell slots full; close a tab or SSH session, then Reconnect")
-                        : N_("Linux is stopped or starting; Reconnect when ready");
+                        ? N_("No Linux shell is free. Close a tab or an SSH session, then use "
+                             "Restart shell.")
+                        : N_("Linux is stopped or starting. When it is ready, use Restart shell.");
                 model.feed(status_);
                 return;
             }
@@ -311,9 +313,6 @@ void Connection::tick(TerminalModel &model, std::uint64_t now) noexcept
             {
                 state_ = State::failed;
                 status_ = linux_vm_.status();
-                model.feed(linux_vm_.status());
-                model.feed(
-                    "\r\nSettings: Stop Linux returns to the console. Reconnect retries.\r\n");
             }
             return;
         }

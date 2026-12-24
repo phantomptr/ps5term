@@ -243,7 +243,7 @@ int main()
         assert(network_live == 1);
         network_state = -1;
         vm.read(out, sizeof out);
-        assert(vm.status().find("network failed") != std::string_view::npos && vm.running());
+        assert(vm.status().find("without a network") != std::string_view::npos && vm.running());
 #endif
         fail_stop = true;
         assert(!vm.stop() && live == 1);

@@ -47,6 +47,8 @@ app_extra=(src/app_keys.cpp src/app_ui.cpp src/app_guide.cpp src/key_bindings.cp
 "$output"/qr
 "$cxx" "${flags[@]}" tests/terminal/test_saved_commands.cpp src/saved_commands.cpp src/small_file.cpp -o "$output"/saved-commands
 "$output"/saved-commands
+"$cxx" "${flags[@]}" tests/terminal/test_wake.cpp -o "$output"/wake
+"$output"/wake
 "$cxx" "${flags[@]}" tests/terminal/test_completion.cpp src/completion.cpp src/builtin_shell.cpp src/shell_extra.cpp src/qr.cpp src/small_file.cpp src/linux_ports.cpp src/platform/console_info.cpp src/platform/system_info.cpp src/platform/filename_expansion.cpp src/platform/disk_usage.cpp src/platform/directory.cpp -o "$output"/completion
 "$output"/completion
 "$cxx" "${flags[@]}" tests/terminal/test_console_info.cpp src/platform/console_info.cpp -o "$output"/console-info

@@ -33,6 +33,26 @@ int main()
     assert(server.clients() == 1);
     term::ssh::Service conflict;
     assert(!conflict.start(directory.c_str(), "127.0.0.1", port));
+    // After rest mode the listener is dead: a new one on the same port, and who is
+    // connected stays.
+    assert(server.renew_listener());
+    assert(server.listening() && server.port() == port && server.clients() == 1);
+    int second = socket(AF_INET, SOCK_STREAM, 0);
+    assert(connect(second, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+    for (unsigned i = 101; i <= 200 && server.clients() < 2; ++i)
+    {
+        server.tick(i * 1000);
+        usleep(1000);
+    }
+    assert(server.clients() == 2);
+    close(second);
+    for (unsigned i = 201; i <= 300 && server.clients() > 1; ++i)
+    {
+        server.tick(i * 1000);
+        usleep(1000);
+    }
+    assert(server.clients() == 1);
+    assert(!conflict.renew_listener()); // it was never started
     assert(!server.set_password("short"));
     assert(server.clients() == 1 && server.password() == password);
     assert(server.set_password("replacement password"));

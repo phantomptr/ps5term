@@ -629,6 +629,8 @@ void App::tick(std::uint64_t now) noexcept
                 reveal_search();
         }
     }
+    if (connection_.failed() && connection_.environment() == Connection::Environment::linux_guest)
+        leave_linux();
     if (pending_environment_)
     {
         if (connection_.failed() ||
@@ -2019,6 +2021,9 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
     if ((pressed & 4) && !settings_open_ && !guide_open_)
     {
         menu_open_ = false;
+        // As on a computer: the middle button pastes what was just selected.
+        if (selection_.active())
+            copy();
         if (search_open_)
             search_key(Key::paste, 0);
         else
@@ -2632,6 +2637,20 @@ int AppGuest::poll(int handle, int *status) noexcept
 }
 #endif
 // A new session must not inherit the last one's modes, colors, history or typing.
+// Linux ended by itself (poweroff) or did not start: the first tab is the PS5's shell again,
+// under what Linux wrote last. Without this it stays a dead Linux that Settings calls running.
+void App::leave_linux() noexcept
+{
+    char reason[256];
+    const auto status = connection_.status();
+    std::snprintf(reason, sizeof reason, "%.*s", static_cast<int>(status.size()), status.data());
+    if (!connection_.select_environment(Connection::Environment::console))
+        return; // it is still ending: asked again at the next tick
+    // What a full-screen program may have left: the other screen, mouse reports, colours.
+    model_.feed("\033[?1049l\033[?1000;1002;1003;1006;2004l\033[!p\033[0m\033[20h\n");
+    model_.feed(reason);
+    model_.feed("\n\n");
+}
 void App::reset_terminal() noexcept
 {
     editor().clear();
@@ -3837,7 +3856,7 @@ bool App::open_environment_tab(LinuxEnvironment environment) noexcept
         theme_model(tab->model);
         tabs_[i] = std::move(tab);
         switch_tab(i + 1);
-        tab_notice_ = N_("exit leaves the environment; Reconnect opens it again");
+        tab_notice_ = N_("exit leaves it. Restart shell opens it again.");
         return true;
     }
     tab_notice_ = N_("Four tabs maximum. Close a tab before opening another.");
@@ -3868,8 +3887,9 @@ bool App::start_environment_job(EnvironmentJob job, const char *command) noexcep
         if (job == EnvironmentJob::change)
             environment_say(
                 agent.alive()
-                    ? trc("Linux shell slots full; close a tab or SSH session, then Reconnect")
-                    : trc("Linux is stopped or starting; Reconnect when ready"),
+                    ? trc("No Linux shell is free. Close a tab or an SSH session, then use Restart "
+                          "shell.")
+                    : trc("Linux is stopped or starting. When it is ready, use Restart shell."),
                 true);
         return false;
     }

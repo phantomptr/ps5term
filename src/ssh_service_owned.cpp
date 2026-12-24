@@ -3,6 +3,7 @@
 #include "ssh_service.hpp"
 #include "i18n.hpp"
 #include "../backend/owned_ssh/service.hpp"
+#include <ctime>
 namespace term
 {
 SshService::SshService(const char *directory, unsigned primary, unsigned, unsigned) noexcept
@@ -17,8 +18,22 @@ void SshService::tick(std::uint64_t now) noexcept
         attempted_ = true;
         failed_ = !service_->start(directory_, "0.0.0.0", port_);
     }
-    if (!failed_)
-        service_->tick(now);
+    if (failed_)
+        return;
+    timespec day{};
+    clock_gettime(CLOCK_REALTIME, &day);
+    if (wake_.noticed(now, static_cast<std::uint64_t>(day.tv_sec) * 1000000 +
+                               static_cast<std::uint64_t>(day.tv_nsec) / 1000))
+    {
+        renew_ = true;
+        renew_at_ = now;
+    }
+    if (renew_ && now >= renew_at_)
+    {
+        renew_ = !service_->renew_listener();
+        renew_at_ = now + 2000000; // the network may not be back yet
+    }
+    service_->tick(now);
 }
 void SshService::retry() noexcept
 {

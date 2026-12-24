@@ -6,6 +6,7 @@
 #include <string_view>
 #include <memory>
 #if defined(PS5TERM_OWNED_SSH)
+#include "wake.hpp"
 namespace term::ssh
 {
 class Service;
@@ -47,7 +48,9 @@ class SshService
   private:
     const char *directory_;
     unsigned port_;
-    bool attempted_ = false, failed_ = false;
+    bool attempted_ = false, failed_ = false, renew_ = false;
+    Wake wake_;
+    std::uint64_t renew_at_ = 0;
     std::unique_ptr<ssh::Service> service_;
 };
 #else

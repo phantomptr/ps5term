@@ -10,7 +10,7 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 | Requirement | PS5Term |
 |---|---|
 | A published GitHub release with one `.zip` of the app folder, folder at the top | `dist/PS5Term-<version>.zip` contains `FAKE99260/` only |
-| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.007` |
+| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.009` |
 | A title ID no other listed app uses | `FAKE99260` is PS5Term's own record |
 | Release tag equals the record's `version` | for example tag `00.001.006` |
 | 512×512 icon at a stable URL pinned to the tag | `sce_sys/icon0.png`, 512×512 PNG |
@@ -40,6 +40,15 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
    the account that owns `phantomptr/ps5term`.
 
 Never replace a published asset. A fix is a new version with a new tag.
+
+## Release notes: 00.001.009
+
+- **SSH works again after rest mode** by itself. Before, it stayed silent until you pressed
+  Restart SSH.
+- **Leaving the built-in Linux is clear now:** type `poweroff` and you are back in the PS5's
+  shell. Before, Settings still said that Linux was running. The Guide named the wrong command.
+- **Middle-click pastes what you just selected** with the mouse.
+- Messages name the button you see: Restart shell.
 
 ## Release notes: 00.001.008
 

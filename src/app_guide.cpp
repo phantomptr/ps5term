@@ -473,7 +473,7 @@ void App::draw_guide(ps5::demo::Canvas &c) noexcept
         }
         button(0, tools_linux_ ? tr("Open it") : tr("Install it (about 4 MB)"), Icon::linux, true);
         button(1, tr("Start it in Settings"), Icon::settings, false);
-        say(824, tr("In both, type exit to leave."), muted);
+        say(824, tr("To leave: type exit in the fast one, poweroff in the built-in one."), muted);
         break;
     }
     case computer:

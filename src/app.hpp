@@ -400,6 +400,7 @@ class App
     void type_key(std::size_t index) noexcept;
     void terminal_key(TerminalModel::Key key, Key fallback) noexcept;
     void reset_terminal() noexcept;
+    void leave_linux() noexcept;
     bool send_control(char character) noexcept;
     bool mouse_to_program(std::uint32_t pressed, std::uint32_t released, int wheel) noexcept;
     std::size_t view_end() const noexcept;

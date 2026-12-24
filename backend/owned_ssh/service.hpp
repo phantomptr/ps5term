@@ -19,6 +19,9 @@ class Service
     bool start(const char *directory,const char *bind_address,unsigned port) noexcept;
     void tick(std::uint64_t monotonic_us) noexcept;
     void stop() noexcept;
+    // A new listening socket on the same address; clients stay. For after rest mode, which
+    // leaves the old one dead without an error.
+    bool renew_listener() noexcept;
     bool set_password(std::string_view) noexcept;
     // Borrowed; must outlive the service. Enables the "linux" login.
     void set_guest(GuestAccess *guest) noexcept { guest_=guest; }
@@ -29,8 +32,10 @@ class Service
     const char *status() const noexcept { return status_; }
   private:
     struct Client;
+    bool listen_on(std::uint32_t address,unsigned port) noexcept;
     int listener_=-1;
     unsigned port_=0;
+    std::uint32_t address_=0; // as in sockaddr_in
     bool initialized_=false;
     // Backoff after failed passwords, per source address, so one guessing host
     // cannot hold up logins from anywhere else.

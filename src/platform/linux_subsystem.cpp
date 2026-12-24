@@ -502,8 +502,8 @@ std::size_t LinuxSubsystem::read(char *buf, std::size_t size) noexcept
     {
         if (network_status.network_state < 0)
             i18n::format(status_.data(), status_.size(),
-                         trc("Linux running; network failed (socket layer). Reconnect or restart "
-                             "Linux to retry."));
+                         trc("Linux is running without a network. Stop it in Settings and "
+                             "start it again."));
         else if (!network_)
             i18n::format(status_.data(), status_.size(),
                          trc("Linux running offline; network setup unavailable."));

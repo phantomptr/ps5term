@@ -100,6 +100,7 @@ struct AppTest
         session_tabs();
         split_panes();
         mouse();
+        middle_click();
     }
     static void split_panes()
     {
@@ -194,6 +195,28 @@ struct AppTest
         app.switch_tab(0);
         app.close_tab();
         assert(app.split_ && app.tabs_[0]);
+    }
+    // What was just selected is what the middle button pastes, without a copy in between.
+    static void middle_click()
+    {
+        App app;
+        app.model_.feed("seven wonders");
+        const auto area = app.grid().area();
+        app.pointer_.x = area.x + 2;
+        app.pointer_.y = area.y + 2;
+        for (std::uint64_t at : {100000, 200000}) // two clicks select the word
+        {
+            app.mouse({0, 0, 0, 1, true}, at);
+            app.mouse({0, 0, 0, 0, true}, at + 1000);
+        }
+        assert(app.selection_.active() && app.clipboard_.text().empty());
+        app.mouse({0, 0, 0, 4, true}, 300000);
+        app.mouse({0, 0, 0, 0, true}, 301000);
+        assert(app.editor().text() == "seven");
+        app.selection_.clear();
+        app.mouse({0, 0, 0, 4, true}, 400000);
+        app.mouse({0, 0, 0, 0, true}, 401000);
+        assert(app.editor().text() == "sevenseven"); // nothing selected: the last copy
     }
     static void session_tabs()
     {

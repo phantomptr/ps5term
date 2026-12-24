@@ -113,13 +113,8 @@ bool Service::start(const char *directory, const char *bind_address, unsigned po
         status_ = "Invalid SSH address or port";
         return false;
     }
-    sockaddr_in address{};
-#if defined(__FreeBSD__) || defined(__APPLE__)
-    address.sin_len = sizeof(address);
-#endif
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    if (inet_pton(AF_INET, bind_address, &address.sin_addr) != 1)
+    in_addr address{};
+    if (inet_pton(AF_INET, bind_address, &address) != 1)
     {
         status_ = "Invalid SSH bind address";
         return false;
@@ -138,32 +133,57 @@ bool Service::start(const char *directory, const char *bind_address, unsigned po
         status_ = error_.data();
         return false;
     }
-    listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (listener_ < 0)
+    if (!listen_on(address.s_addr, port))
     {
+        const auto *reason = status_;
         stop();
-        status_ = "SSH socket creation failed";
+        status_ = reason;
         return false;
     }
+    return true;
+}
+bool Service::renew_listener() noexcept
+{
+    if (!initialized_ || !identity_)
+        return false;
+    if (listener_ >= 0)
+        ::close(listener_);
+    listener_ = -1;
+    return listen_on(address_, port_);
+}
+// Leaves no listener and says why when it fails.
+bool Service::listen_on(std::uint32_t where, unsigned port) noexcept
+{
+    sockaddr_in address{};
+#if defined(__FreeBSD__) || defined(__APPLE__)
+    address.sin_len = sizeof(address);
+#endif
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<std::uint16_t>(port));
+    address.sin_addr.s_addr = where;
+    const auto fail = [this](const char *reason)
+    {
+        if (listener_ >= 0)
+            ::close(listener_);
+        listener_ = -1;
+        status_ = reason;
+        return false;
+    };
+    listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listener_ < 0)
+        return fail("SSH socket creation failed");
     // Never identify an existing listener as ours and never share its address.
     int enabled = 1;
     ::setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
     if (!nonblocking_socket(listener_) ||
         ::bind(listener_, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
         ::listen(listener_, 4) != 0)
-    {
-        stop();
-        status_ = "Cannot bind SSH port (busy or unavailable)";
-        return false;
-    }
+        return fail("Cannot bind SSH port (busy or unavailable)");
     socklen_t length = sizeof(address);
     if (::getsockname(listener_, reinterpret_cast<sockaddr *>(&address), &length) != 0)
-    {
-        stop();
-        status_ = "Cannot read SSH listener address";
-        return false;
-    }
+        return fail("Cannot read SSH listener address");
     port_ = ntohs(address.sin_port);
+    address_ = where;
     status_ = "PS5Term SSH server is listening";
     return true;
 }
