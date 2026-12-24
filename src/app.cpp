@@ -2646,8 +2646,9 @@ void App::leave_linux() noexcept
     std::snprintf(reason, sizeof reason, "%.*s", static_cast<int>(status.size()), status.data());
     if (!connection_.select_environment(Connection::Environment::console))
         return; // it is still ending: asked again at the next tick
-    // What a full-screen program may have left: the other screen, mouse reports, colours.
-    model_.feed("\033[?1049l\033[?1000;1002;1003;1006;2004l\033[!p\033[0m\033[20h\n");
+    // What a full-screen program may have left: the other screen, mouse reports, colours. That
+    // also moves the cursor, so it goes back below the text.
+    model_.feed("\033[?1049l\033[?1000;1002;1003;1006;2004l\033[!p\033[0m\033[20h\033[999;1H\n");
     model_.feed(reason);
     model_.feed("\n\n");
 }
