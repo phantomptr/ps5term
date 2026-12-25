@@ -33,7 +33,8 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 
 4. Install that exact ZIP on a test console and check it opens, SSH works for both
    logins, and Linux starts.
-5. Commit, tag the commit with the version (`00.001.006`), push, and publish a GitHub
+5. Commit, push `main`, and wait until its Host tests pass (tags do not run them). Then tag
+   that commit with the version (`00.001.006`), push the tag, and publish a GitHub
    release with the ZIP as its only asset. Paste the release notes below.
 6. Run `python3 tools/catalog-record.py` for the `apps/FAKE99260.json` record, or use
    the [submit page](https://prosperostore.net/submit/). Open the pull request from

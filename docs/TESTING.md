@@ -14,7 +14,9 @@ hardware can prove.
 | `make check` | Run linting, all host tests, and a complete folder build. |
 
 The `host-tests.yml` workflow is configured to run `make test` on Ubuntu 24.04
-with Clang 18. Adding this workflow is not evidence of a completed CI run. Host tests must remain deterministic, must never contact a console,
+with Clang 18, for pull requests and for `main`. A release tag does not run it again:
+tag only a commit whose `main` run passed. Any other branch or tag can be started by hand.
+Adding this workflow is not evidence of a completed CI run. Host tests must remain deterministic, must never contact a console,
 and must be safe to run in parallel with unrelated console work. The first
 unit-test run downloads a pinned GoogleTest archive after verifying its
 SHA-256; later runs reuse `.deps/test/`.

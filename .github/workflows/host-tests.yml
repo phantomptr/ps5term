@@ -1,8 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Host tests
-on: [push, pull_request, workflow_dispatch]
+# Pull requests and main. A release tag is put on a commit that main has already passed, so
+# tags do not run it all again; any other branch or tag can be started by hand.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# A new push to a pull request ends the run before it. A run on main always finishes: it is
+# what a release is checked against.
+concurrency:
+  group: host-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   host:
     runs-on: ubuntu-24.04
