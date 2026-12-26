@@ -267,6 +267,12 @@ PS5Term's website: [ps5term.phantomptr.com](https://ps5term.phantomptr.com/).
 * Also by PhantomPtr: [PS5Upload](https://github.com/phantomptr/ps5upload), which sends
   games, apps and homebrew to a jailbroken PS5 (and can install PS5Term).
 
+## Found a security problem?
+
+Please don't open a public issue. [Report it privately](https://github.com/phantomptr/ps5term/security/advisories/new):
+only you and the maintainer can see it. [SECURITY.md](SECURITY.md) has the steps, also
+without a GitHub account.
+
 ## Support
 
 If you find this tool useful, consider buying me a coffee!

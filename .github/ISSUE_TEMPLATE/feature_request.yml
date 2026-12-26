@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **Found a security problem?** Please don't write it here, [report it privately](https://github.com/phantomptr/ps5term/security/advisories/new).
+
         Thanks for the idea! Please check the open issues first in case someone already asked.
   - type: textarea
     id: problem

@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **Found a security problem?** Please don't write it here, [report it privately](https://github.com/phantomptr/ps5term/security/advisories/new).
+
         Thank you for helping PS5Term read naturally in your language. One issue per screen or a
         few related lines is perfect.
   - type: dropdown

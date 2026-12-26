@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **Found a security problem?** Please don't write it here, [report it privately](https://github.com/phantomptr/ps5term/security/advisories/new).
+
         PS5Term is tested on firmware 13.60 on a launch PS5 so far. Reports from other firmware
         and models, good or bad, help most.
   - type: input

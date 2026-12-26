@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **Found a security problem?** Please don't write it here, [report it privately](https://github.com/phantomptr/ps5term/security/advisories/new).
+
         Thanks for taking the time to report this. Reports from firmware other than 13.60 are especially welcome.
         Please don't post your SSH password or anything private.
   - type: textarea
