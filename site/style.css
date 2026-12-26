@@ -1527,4 +1527,6 @@ code {
 }
 .faq code {
   overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
 }

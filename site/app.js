@@ -130,6 +130,7 @@ document.addEventListener("click", async (e) => {
 // ── The newest release ─────────────────────────────────────────────────────
 
 async function showRelease() {
+  if (!document.getElementById("hero-version")) return;
   try {
     const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
       headers: { Accept: "application/vnd.github+json" },
@@ -150,8 +151,18 @@ async function showRelease() {
   }
 }
 
+/** The questions and answers (faq/): a link to one question opens it. */
+function openAsked() {
+  const el = document.getElementById(location.hash.slice(1));
+  if (el?.tagName !== "DETAILS") return;
+  el.open = true;
+  el.scrollIntoView();
+}
+window.addEventListener("hashchange", openAsked);
+
 loadWords().then(() => {
   translatePage();
   root.classList.remove("i18n-wait");
+  openAsked();
   showRelease();
 });
