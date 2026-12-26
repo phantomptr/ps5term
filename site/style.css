@@ -1480,6 +1480,9 @@ code {
 .grid.two {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
 }
+.grid.four {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
 .card.pick {
   border-color: var(--accent);
 }

@@ -43,5 +43,9 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 
 Never replace a published asset. A fix is a new version with a new tag.
 
+After a release, refresh the website: "What's new" in `site/index.html` (all languages,
+`node scripts/site-i18n.mjs --write`), pictures that show a version, and the example version in
+the issue forms.
+
 The release notes are in [CHANGELOG.md](../CHANGELOG.md). Start each line there with what
 people get, in **bold**: the Discord's #releases shows exactly that part.

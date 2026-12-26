@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: PS5Term version
-      placeholder: "e.g. 00.001.001 (Settings → About PS5Term)"
+      placeholder: "e.g. 00.001.009 (Settings → About PS5Term)"
     validations:
       required: true
   - type: input
