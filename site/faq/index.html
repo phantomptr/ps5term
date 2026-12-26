@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- PS5Term's questions and answers, in English. SPDX-License-Identifier: GPL-3.0-or-later
+     Each question's id is an address people and the Discord bot link to: keep the ids. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PS5Term FAQ: questions and answers</title>
+  <meta name="description" content="Short answers about PS5Term: installing it, the controller, which Linux to choose, SSH and SFTP, and what to do when something goes wrong." />
+  <meta property="og:title" content="PS5Term FAQ" />
+  <meta property="og:description" content="Short answers: installing, controls, Linux, SSH and what to do when something goes wrong." />
+  <meta property="og:image" content="https://ps5term.phantomptr.com/assets/og.jpg" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta property="og:url" content="https://ps5term.phantomptr.com/faq/" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="canonical" href="https://ps5term.phantomptr.com/faq/" />
+  <link rel="icon" href="../assets/favicon.png" />
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
+  <link rel="stylesheet" href="../style.css" />
+  <!-- Light or dark as chosen on the main page, before anything is drawn. -->
+  <script>
+    try { var t = localStorage.getItem("ps5term.site.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top faq-top">
+    <div class="wrap top-row">
+      <a class="brand" href="../">
+        <img src="../assets/logo.png" alt="" width="34" height="34" />
+        <span>PS5Term</span>
+      </a>
+      <div class="top-actions">
+        <a class="btn small" href="https://discord.gg/fzK3xddtrM">Discord</a>
+        <a class="btn small" href="https://github.com/phantomptr/ps5term">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section">
+      <div class="wrap faq-page">
+        <h1>Questions and answers</h1>
+        <p class="section-lead">Press a question to open it. Not here? Ask on <a href="https://discord.gg/fzK3xddtrM">Discord</a>.</p>
+        <nav class="extras" aria-label="Topics"><a class="btn small" href="#start">Getting started</a> <a class="btn small" href="#controls">Keyboard, mouse and controller</a> <a class="btn small" href="#linux">Linux</a> <a class="btn small" href="#ssh">SSH, SFTP and your computer</a> <a class="btn small" href="#more">Something else</a></nav>
+        <h2 id="start">Getting started</h2>
+        <div class="faq">
+          <details id="what-is-ps5term"><summary>What is PS5Term?</summary><p>A terminal for a jailbroken PS5, on the console's own screen. You can look at and change the PS5's files, run Linux, and connect from your computer or phone over SSH. It works with a keyboard, a mouse or only the controller, and it is free.</p></details>
+          <details id="jailbreak"><summary>Does PS5Term jailbreak my PS5?</summary><p>No. Your PS5 must be jailbroken already and able to start homebrew apps. How to do that depends on other projects, and we can't help with that part.</p></details>
+          <details id="firmware"><summary>Which firmware and PS5 models work?</summary><p>We could only test firmware 13.60 on a launch PS5 (CFI-1115A). Other firmware and models may work, but we haven't tried them. For 14.xx there is a fix for <code>run</code>, <code>lx</code> and what builds on them, also not tried by us.</p><p>How does it run on yours? A <a href="https://github.com/phantomptr/ps5term/issues/new/choose">firmware report</a> helps everyone, good or bad.</p></details>
+          <details id="install"><summary>How do I install PS5Term?</summary><p><b>Easiest:</b> open <a href="https://prosperostore.net/">ProsperoStore</a> on the PS5, find PS5Term under Utilities and install it.</p><p><b>By hand:</b> download the ZIP from the <a href="https://github.com/phantomptr/ps5term/releases/latest">latest release</a>, unpack it, and copy the whole <code>FAKE99260</code> folder to <code>/data/homebrew/FAKE99260</code> on the PS5. Then start it with your homebrew launcher.</p></details>
+          <details id="update"><summary>How do I update? Do I lose my files?</summary><p>Install the new version over the old one, from ProsperoStore or by hand. Your settings, SSH password and Linux files stay: they are in <code>/data/ps5term</code>.</p></details>
+          <details id="version"><summary>Which version do I have?</summary><p>Open Settings (Options on the controller, F6 on a keyboard) and choose About PS5Term. The newest version is on the <a href="https://github.com/phantomptr/ps5term/releases/latest">release page</a>.</p></details>
+          <details id="uninstall"><summary>How do I uninstall it and get the space back?</summary><p>The PS5 keeps <code>/data/ps5term</code> when you remove the app, and the Linux disk in it can be several GiB. So first open Settings → Alpine, Ubuntu and disk space, stop Linux, and choose <b>Delete Linux disk...</b> (and <b>Delete backup</b> if you see it). Then uninstall.</p><p>Linux systems you added with <code>lx</code> go with <code>lx --remove alpine --yes</code> (or <code>ubuntu</code>, <code>debian</code>, <code>fedora</code>).</p><p>Already uninstalled? Install PS5Term again, delete them the same way, and uninstall.</p></details>
+        </div>
+        <h2 id="controls">Keyboard, mouse and controller</h2>
+        <div class="faq">
+          <details id="type-without-keyboard"><summary>How do I type without a keyboard?</summary><p>Press Triangle for the keyboard on the screen. The D-pad chooses a key, Cross types it, Square deletes, and R2 runs the line.</p></details>
+          <details id="change-keys"><summary>Can I change the keys and buttons?</summary><p>Yes. Settings → Keys and buttons: choose an action, then press the new key or button. If it is already used, the two swap.</p></details>
+          <details id="stop-command"><summary>A command does not stop</summary><p>Press L2 and Circle together on the controller, or Ctrl+C on a keyboard.</p></details>
+          <details id="text-too-small"><summary>The text is too small on my TV</summary><p>Settings → Text: choose medium or large.</p></details>
+          <details id="language"><summary>How do I change the language?</summary><p>PS5Term follows your PS5's language. To choose another of its 21 languages, open Settings → Language. Linux and its programs keep their own language.</p></details>
+          <details id="shell-does-not-answer"><summary>The shell does not answer</summary><p>Press <b>Restart shell</b> at the top. If the built-in Linux is running, this restarts Linux: files outside <code>/mnt/data</code> are lost.</p></details>
+        </div>
+        <h2 id="linux">Linux</h2>
+        <div class="faq">
+          <details id="which-linux"><summary>Which Linux should I choose?</summary><p>There are two, and you can use both.</p><p><b>Linux on the PS5's processor</b> (<code>lx</code>) is fast and has Alpine, Ubuntu, Debian and Fedora with their packages. It needs an ELF loader on port 9021. It is still experimental.</p><p><b>The built-in Linux</b> works right away and you can open it from your computer over SSH, but it is much slower.</p><p>Do you use an ELF loader? Start with the first one. If not, take the second.</p></details>
+          <details id="elf-loader"><summary>It says the ELF loader is missing (port 9021)</summary><p>Start your ELF loader and try again. <code>run</code>, <code>lx</code>, <code>web</code>, <code>share</code>, <code>launch</code> and similar commands need it. The PS5 shell, SSH and the built-in Linux work without it.</p></details>
+          <details id="install-packages"><summary>How do I install Linux programs?</summary><p>With the fast Linux: type <code>lx --install</code> once, then for example <code>lx apk add python3</code>. For Ubuntu: <code>lx --install ubuntu</code>, then <code>lx --in ubuntu</code> opens it and <code>apt-get</code> works inside.</p><p>With the built-in Linux: Settings → Alpine, Ubuntu and disk space, and install Alpine or Ubuntu there.</p></details>
+          <details id="linux-files-gone"><summary>My Linux files are gone after a restart</summary><p>The built-in Linux only keeps what is in <code>/mnt/data</code>. Everything else is new each time it starts. The fast Linux (<code>lx</code>) keeps all its files.</p></details>
+          <details id="more-linux-space"><summary>The Linux disk is full. How do I make it bigger?</summary><p>Stop Linux, then open Settings → Alpine, Ubuntu and disk space and choose <b>Grow to</b> 1, 2 or 4 GiB. It keeps a backup, so the PS5 needs that much free space.</p></details>
+          <details id="leave-linux"><summary>How do I leave Linux?</summary><p>Type <code>exit</code> in the fast one (<code>lx</code>) and <code>poweroff</code> in the built-in one. You are then back in the PS5's shell.</p></details>
+          <details id="ps5-files-in-linux"><summary>Where are the PS5's files inside Linux?</summary><p>In the built-in Linux under <code>/mnt/ps5</code>, in the fast one under <code>/ps5</code>. Be careful: what you delete there is deleted on the PS5.</p></details>
+        </div>
+        <h2 id="ssh">SSH, SFTP and your computer</h2>
+        <div class="faq">
+          <details id="connect-ssh"><summary>How do I connect from my computer with SSH?</summary><ol><li>Turn on SSH in Settings.</li><li>On the computer, type the command Settings shows, for example <code>ssh -p 2222 linux@192.168.1.50</code>.</li><li>Enter the password from Settings (<b>Show password</b>).</li></ol><p>Log in as <code>linux</code> for a Linux shell, or as <code>ps5term</code> for the PS5's own files.</p></details>
+          <details id="ssh-cannot-connect"><summary>My computer cannot connect with SSH</summary><p>Check three things: SSH is on in Settings, the computer and the PS5 are on the same network, and the command has <code>-p 2222</code>. PS5Term must be open, because SSH stops when you close it.</p><p>Since 00.001.009 SSH should come back by itself after rest mode. If it doesn't, press <b>Restart SSH</b> in Settings.</p></details>
+          <details id="ssh-password"><summary>Where is the SSH password, and can I change it?</summary><p>In Settings: <b>Show password</b> shows it and <b>Change password</b> changes it (8 to 64 characters). Everyone connected is logged out when you change it.</p></details>
+          <details id="ssh-key"><summary>Can I use an SSH key instead of the password?</summary><p>Yes. Turn on SSH, then type this on your computer once, with your PS5's address, and enter the password from Settings:</p><p><code>ssh -T -p 2222 ps5term@192.168.1.50 "ssh-key-add $(cat ~/.ssh/id_ed25519.pub)"</code></p><p>Ed25519 and ECDSA keys work, RSA keys don't. Up to 8 keys. Only ever send the <code>.pub</code> file, never your private key.</p></details>
+          <details id="copy-files"><summary>How do I copy files to and from the PS5?</summary><p>Turn on SSH and use any SFTP program, for example FileZilla or WinSCP: the PS5's address, port 2222, user <code>ps5term</code> and the password from Settings.</p><p>For large games, <a href="https://ps5upload.phantomptr.com/">PS5Upload</a> is the better tool.</p></details>
+          <details id="browser-terminal"><summary>Can I use the terminal in a browser or share a folder?</summary><p>Yes, with an ELF loader. Open <b>Tools</b> at the top, or type <code>web</code> for a terminal in your browser and <code>share /data/homebrew</code> for a folder as a network drive. Both show an address and a new password.</p><p>Neither is encrypted: use them only on your own network, and stop them with Ctrl+C. <code>share</code> was tried with <code>curl</code>, not yet with Finder or Windows.</p></details>
+          <details id="is-ssh-safe"><summary>Is it safe to leave SSH on?</summary><p>Only in a network you trust. Anyone with the password can read, change and delete files on your console. Don't open port 2222 to the internet.</p></details>
+        </div>
+        <h2 id="more">Something else</h2>
+        <div class="faq">
+          <details id="report-a-problem"><summary>How do I report a problem?</summary><p>Type <code>report</code> in the PS5 shell. It shows your version, firmware and model, and nothing personal. Send it with what you did and what happened, as a <a href="https://github.com/phantomptr/ps5term/issues/new/choose">GitHub issue</a> or on <a href="https://discord.gg/fzK3xddtrM">Discord</a>. A photo of the screen is fine.</p></details>
+          <details id="security-problem"><summary>I found a security problem. Where do I report it?</summary><p>Please not in public. <a href="https://github.com/phantomptr/ps5term/security/advisories/new">Report it privately</a>: only you and the maintainer can see it. The steps, also without a GitHub account, are in <a href="https://github.com/phantomptr/ps5term/blob/main/SECURITY.md">SECURITY.md</a>.</p></details>
+          <details id="start-games"><summary>Can it start games or PS5 programs?</summary><p><code>games --all</code> lists what is installed, and <code>launch TITLEID</code> starts a PS5 title. We tried it with homebrew, not with a retail game. PS4 titles can't be started this way. <code>run /path/to/tool.elf</code> runs a PS5 program in the tab. All of them need an ELF loader.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <span>Made by <a href="https://phantomptr.com/">PhantomPtr</a>. PS5Term is free software under the GPL-3.0.</span>
+      <span class="muted">Not affiliated with Sony Interactive Entertainment.</span>
+    </div>
+  </footer>
+
+  <script>
+    // A link to one question opens it.
+    function openAsked() {
+      var el = location.hash && document.getElementById(location.hash.slice(1));
+      if (el && el.tagName === "DETAILS") { el.open = true; el.scrollIntoView(); }
+    }
+    addEventListener("hashchange", openAsked);
+    openAsked();
+  </script>
+</body>
+</html>

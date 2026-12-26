@@ -1501,3 +1501,30 @@ code {
   margin: 0.6rem 0 0;
   color: var(--muted);
 }
+
+/* The questions and answers (faq/). */
+.faq-page {
+  max-width: 52rem;
+}
+.faq-page h1 {
+  font-size: clamp(2rem, 5vw, 2.75rem);
+}
+.faq-top .top-actions {
+  margin-inline-start: auto;
+}
+.faq-page h2 {
+  margin-top: 2.6rem;
+  font-size: 1.5rem;
+  scroll-margin-top: 5rem;
+}
+.faq details {
+  scroll-margin-top: 5rem;
+}
+.faq ol {
+  margin: 0.6rem 0 0;
+  padding-inline-start: 1.3rem;
+  color: var(--muted);
+}
+.faq code {
+  overflow-wrap: anywhere;
+}

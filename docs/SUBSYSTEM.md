@@ -42,11 +42,11 @@ Back up the native disk file only while Linux is stopped.
 
 ### Larger data disks
 
-Settings → Expand Linux storage prepares a 512 MiB backing file, retaining a
-rollback backup. Start Linux next to check and expand the filesystem. The loader
-accepts sector-aligned ext2 files from the 16 MiB seed size through **1 GiB** without
-loading them into RAM. The default seed remains 16 MiB. This expansion and Alpine
-installation were exercised on the phat console with firmware 13.60.
+Settings → Alpine, Ubuntu and disk space → **Grow to** prepares a 1, 2 or 4 GiB backing
+file while Linux is stopped, retaining a rollback backup. Start Linux next to check and expand the filesystem. The loader
+accepts sector-aligned ext2 files from the 16 MiB seed size through **4 GiB** without
+loading them into RAM. The default seed remains 16 MiB. An expansion to 512 MiB and an
+Alpine installation were exercised on the phat console with firmware 13.60.
 Older November 4 app builds only accept 16 MiB; retain the original backup before
 downgrading or moving a disk to an older build.
 

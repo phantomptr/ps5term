@@ -1,4 +1,10 @@
-# SSH in PS5Term
+# SSH in PS5Term: the older developer build
+
+> **Not for the PS5Term you installed.** This page is about an older test build that uses
+> port 22 and the user `root`. In the released app you log in as `linux` or `ps5term` on port
+> 2222, with the password from Settings: see
+> [Connect from a computer or phone](https://github.com/phantomptr/ps5term/blob/main/docs/GUIDE.md#connect-from-a-computer-or-phone)
+> and [OWNED_SSH.md](OWNED_SSH.md).
 
 PS5Term is an installable native terminal app. SSH is an optional service under
 Settings, off by default. It uses a bundled adaptation of ps5sshd; users do not

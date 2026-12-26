@@ -1,68 +1,75 @@
 # PS5Term
 
 <p align="center">
-  <img src="assets/branding/icon.png" alt="PS5Term" width="160" />
+  <a href="https://ps5term.phantomptr.com/"><img src="site/assets/og.jpg" alt="PS5Term: a real terminal, on your PS5" width="100%" /></a>
+</p>
+
+<h3 align="center">A real terminal on your PS5: its files, Linux, and SSH from your computer.</h3>
+
+<p align="center">
+  Free and open source, for a jailbroken PS5. With a controller, a keyboard or a mouse. In 21 languages.
 </p>
 
 <p align="center">
-  PS5Term is a terminal for a jailbroken PS5, right on the console's screen: a native
-  shell for the PS5's own files, a real Linux shell with <code>curl</code>, <code>nano</code>,
-  <code>tmux</code> and <code>htop</code>, and SSH and SFTP from your computer. Drive it with a
-  keyboard, a mouse or a controller alone.
+  <a href="https://github.com/phantomptr/ps5term/releases/latest"><img alt="Download" height="36" src="https://img.shields.io/badge/⬇_Download-0f9b84?style=for-the-badge&logo=github&logoColor=white" /></a>
+  <a href="https://ps5term.phantomptr.com/"><img alt="Website" height="36" src="https://img.shields.io/badge/Website-ff5c7a?style=for-the-badge&logo=safari&logoColor=white" /></a>
+  <a href="https://discord.gg/fzK3xddtrM"><img alt="Discord" height="36" src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" /></a>
+  <a href="https://ps5term.phantomptr.com/faq/"><img alt="Help" height="36" src="https://img.shields.io/badge/Help-8a7dff?style=for-the-badge&logo=readthedocs&logoColor=white" /></a>
+  <a href="docs/GUIDE.md"><img alt="User guide" height="36" src="https://img.shields.io/badge/User_guide-f59e0b?style=for-the-badge&logo=gnometerminal&logoColor=white" /></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/phantomptr/ps5term/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5term?display_name=tag&sort=semver&color=blue" /></a>
+  <a href="https://github.com/phantomptr/ps5term/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/phantomptr/ps5term/total?color=blue" /></a>
+  <a href="https://github.com/phantomptr/ps5term/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/phantomptr/ps5term?color=f5b301" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
   <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-13.60_tested-brightgreen" />
-  <a href="https://ps5term.phantomptr.com/"><img alt="website" src="https://img.shields.io/badge/website-ps5term.phantomptr.com-59e5ce" /></a>
-  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2" /></a>
 </p>
-
----
-
-<p align="center">
-  <img src="site/assets/shots/guide.webp" alt="The Guide: what would you like to do?" width="720" />
-</p>
-
-## Install
-
-Website: **[ps5term.phantomptr.com](https://ps5term.phantomptr.com/)**.
-
-**From ProsperoStore (easiest):** open [ProsperoStore](https://prosperostore.net/) on the PS5,
-find **PS5Term** under Utilities and install it. New versions show up there as updates.
-
-**By hand:** download `PS5Term-<version>.zip` from the
-[Releases page](https://github.com/phantomptr/ps5term/releases), copy the complete
-`FAKE99260` folder to `/data/homebrew/FAKE99260` on the console (for example with
-[PS5Upload](https://ps5upload.phantomptr.com/)), and launch it with your homebrew launcher.
-
-Either way a compatible jailbreak and native app loader are required. The app owns its
-SSH/SFTP server and needs no separately sent payload; only `run`, `lx` and what builds on them
-need an ELF loader on port 9021. Updating keeps your
-settings, SSH password and Linux files (they live in `/data/ps5term`).
-
-**Uninstalling:** the PS5 keeps `/data/ps5term` when the app is removed, and the Linux disk
-there can be several GiB. Before uninstalling, open Settings → Alpine, Ubuntu and disk space,
-stop Linux and choose **Delete Linux disk...** (and **Delete backup** if shown). Already
-uninstalled? Install PS5Term again, delete the disk the same way, then uninstall. What is left
-afterwards is a few small files (settings and SSH keys).
-
-## Quick start
-
-1. Open PS5Term. The first time, a **Guide** asks what you would like to do; later it is at the
-   top of the screen.
-2. Type a command on the line at the bottom and press Enter. With a controller, Triangle opens
-   the on-screen keyboard and R2 runs the line. Try `ls`, then `help`.
-3. Press **Tools** to start Linux, open a terminal in your browser or share a folder without
-   typing.
-4. To connect from your computer, turn on SSH in **Settings**. It shows the command to type and
-   the password.
-
-The [user guide](docs/GUIDE.md) has the controls, first commands, which Linux to choose and what
-to do when something goes wrong.
 
 ## What it does
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/linux.webp" alt="The Guide's page about the two kinds of Linux" width="100%" />
+      <h4>🐧 Real Linux</h4>
+      Alpine, Ubuntu, Debian or Fedora at full speed (experimental), or a small built-in Linux that needs nothing else.
+    </td>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/settings.webp" alt="Settings, with SSH at the top" width="100%" />
+      <h4>💻 From your computer</h4>
+      Turn on SSH, and type commands or copy files from a computer or phone.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/tools.webp" alt="The Tools menu with nine tools" width="100%" />
+      <h4>🧰 Tools without typing</h4>
+      A terminal in your browser, a folder as a network drive, your installed titles: pick it from a menu.
+    </td>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/keys.webp" alt="Keys and buttons: every key and button that can be changed" width="100%" />
+      <h4>🎮 Any input alone</h4>
+      Everything works with a controller, a keyboard or a mouse. Change the keys and buttons as you like.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/htop.webp" alt="htop in the built-in Linux" width="100%" />
+      <h4>📊 The programs you know</h4>
+      curl, nano, tmux and htop are there from the start, with tabs, split panes, search and copy and paste.
+    </td>
+    <td width="50%" valign="top">
+      <img src="site/assets/shots/guide.webp" alt="The Guide: what would you like to do?" width="100%" />
+      <h4>👋 A guide for beginners</h4>
+      New to a terminal? The Guide shows you your first commands and helps when something goes wrong.
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Everything it does, in detail</b></summary>
+<br />
 
 - **Your PS5's files**, with the usual commands: `ls`, `cat`, `cp`, `mv`, `grep`, `sha256sum`,
   pipes and redirects. Tab finishes a name, Ctrl+R finds an earlier line.
@@ -93,31 +100,53 @@ Everything it can do, and how with each input: [FEATURES.md](docs/FEATURES.md).
 `share` was tried with `curl`, not yet with Finder or Windows; signing in to `tailscale` is not
 tried yet.
 
+</details>
+
+## Start in three steps
+
+1. **Install it:** open [ProsperoStore](https://prosperostore.net/) on your jailbroken PS5 and find **PS5Term** under Utilities. Or do it [by hand](#install).
+2. **Open it.** The first time, a Guide asks what you would like to do.
+3. **Type `ls`** on the line at the bottom and press Enter. With a controller, Triangle opens the keyboard and R2 runs the line.
+
+Want to connect from your computer? Turn on SSH in **Settings**: it shows the command and the
+password. The [user guide](docs/GUIDE.md) explains the rest, the [FAQ](https://ps5term.phantomptr.com/faq/) answers single
+questions, and [CHANGELOG.md](CHANGELOG.md) says what is new.
+
+## Install
+
+**From ProsperoStore (easiest):** open [ProsperoStore](https://prosperostore.net/) on the PS5,
+find **PS5Term** under Utilities and install it. New versions show up there as updates.
+
+**By hand:** download `PS5Term-<version>.zip` from the
+[Releases page](https://github.com/phantomptr/ps5term/releases), copy the complete
+`FAKE99260` folder to `/data/homebrew/FAKE99260` on the console (for example with
+[PS5Upload](https://ps5upload.phantomptr.com/)), and launch it with your homebrew launcher.
+
+Either way a compatible jailbreak and native app loader are required. The app owns its
+SSH/SFTP server and needs no separately sent payload; only `run`, `lx` and what builds on them
+need an ELF loader on port 9021. Updating keeps your
+settings, SSH password and Linux files (they live in `/data/ps5term`).
+
+**Uninstalling:** the PS5 keeps `/data/ps5term` when the app is removed, and the Linux disk
+there can be several GiB. Before uninstalling, open Settings → Alpine, Ubuntu and disk space,
+stop Linux and choose **Delete Linux disk...** (and **Delete backup** if shown). Already
+uninstalled? Install PS5Term again, delete the disk the same way, then uninstall. What is left
+afterwards is a few small files (settings and SSH keys).
+
 ## What it doesn't do
 
 - The built-in shell is not a full POSIX shell: no other programs, job control or
   scripts. Use the `linux` login or Start Linux for that.
-- Linux runs interpreted, so it suits shell work rather than heavy computation. Its
+- The built-in Linux is emulated, so it suits small jobs rather than heavy work. Its
   outbound IPv4 network goes through the app, and nothing can connect in to it unless you
   open a port (`linux-port add 8080` in the built-in shell).
-  Changes outside `/mnt/data` reset when Linux stops.
+  Changes outside `/mnt/data` are lost when it stops.
 - The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
   text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
   app's own screens are translated into every language above).
 - Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far. `run` and
   what builds on it (`lx`, `web`, `launch`...) have a fix for firmware 14.xx that we could not
   try ourselves. Reports from other firmware are welcome.
-
-## A quick look
-
-On a PS5:
-
-<p align="center">
-  <img src="site/assets/shots/htop.webp" alt="htop in the built-in Linux" width="720" />
-  <img src="site/assets/shots/tools.webp" alt="The Tools menu" width="720" />
-  <img src="site/assets/shots/linux.webp" alt="The Guide's page about the two kinds of Linux" width="720" />
-  <img src="site/assets/shots/settings.webp" alt="Settings" width="720" />
-</p>
 
 ## Controls
 

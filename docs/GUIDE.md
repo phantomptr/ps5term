@@ -88,6 +88,8 @@ Anyone with the password can use your console: only turn SSH on in a network you
 | The shell does not answer | Press **Restart shell** at the top |
 | Your computer cannot connect | Check that SSH is on in Settings and that both are on the same network |
 
+More questions: [the FAQ](https://ps5term.phantomptr.com/faq/).
+
 Still stuck? Type `report` and send what it shows, with your question, to
 [Discord](https://discord.gg/fzK3xddtrM) or a
 [GitHub issue](https://github.com/phantomptr/ps5term/issues).
