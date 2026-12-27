@@ -45,8 +45,8 @@ static int ps5tool_valid_title_id(const char *id)
     return id[9] == '\0';
 }
 
-/* The kind of the title in /user/appmeta/<id>, from which files are there. A PS5 title has
- * param.json and no param.sfo; a PS4 title has param.sfo. The console's own apps (NPXS...)
+/* The kind of the title in /user/appmeta/<id>, from which files it has. A PS5 title has
+ * param.json and no param.sfo; a PS4 title has param.sfo (in /system_data/priv/appmeta/<id>). The console's own apps (NPXS...)
  * are listed as "other" when they have a param.json. A folder whose name is not a title id
  * is not listed at all: its name is not something to put on a terminal. */
 static enum ps5tool_kind ps5tool_kind(const char *id, int has_param_json, int has_param_sfo)

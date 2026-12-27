@@ -7,6 +7,7 @@
 - **Accented, Cyrillic and Greek letters are sharp** on buttons and headings, and in every text
   size.
 - **Settings tells you when a choice cannot be saved**, for example because the drive is full.
+- **`games --all` lists PS4 games too.** Installed PS4 games were missing from the list.
 
 ## 00.001.009 (2026-12-24)
 

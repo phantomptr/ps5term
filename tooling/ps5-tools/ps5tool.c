@@ -31,6 +31,8 @@ int sceSystemServiceLaunchApp(const char *title_id, const char **argv,
 #endif
 
 #define APPMETA "/user/appmeta"
+/* An installed PS4 title keeps its param.sfo here; its folder in APPMETA has only the icon. */
+#define APPMETA_PS4 "/system_data/priv/appmeta"
 #define MAX_TITLES 2048
 
 struct title
@@ -44,20 +46,31 @@ static struct title titles[MAX_TITLES];
 static unsigned char block[65536];
 static unsigned char file_text[512 * 1024];
 
-static int exists(const char *id, const char *file)
+static int has_param_json(const char *id)
 {
     char path[160];
     struct stat info;
-    snprintf(path, sizeof path, APPMETA "/%s/%s", id, file);
+    snprintf(path, sizeof path, APPMETA "/%s/param.json", id);
+    return stat(path, &info) == 0;
+}
+
+static int has_param_sfo(const char *id)
+{
+    char path[160];
+    struct stat info;
+    snprintf(path, sizeof path, APPMETA_PS4 "/%s/param.sfo", id);
+    if (stat(path, &info) == 0)
+        return 1;
+    snprintf(path, sizeof path, APPMETA "/%s/param.sfo", id);
     return stat(path, &info) == 0;
 }
 
 /* The start of a title's param file (all of it, for any real one). */
-static size_t load(const char *id, const char *file)
+static size_t load(const char *folder, const char *id, const char *file)
 {
     char path[160];
     size_t size = 0;
-    snprintf(path, sizeof path, APPMETA "/%s/%s", id, file);
+    snprintf(path, sizeof path, "%s/%s/%s", folder, id, file);
     int fd = open(path, O_RDONLY);
     if (fd < 0)
         return 0;
@@ -75,10 +88,10 @@ static size_t load(const char *id, const char *file)
 static void read_name(const char *id, enum ps5tool_kind kind, char *name, size_t cap)
 {
     name[0] = '\0';
-    if (kind == PS5TOOL_PS4)
-        ps5tool_sfo_title(file_text, load(id, "param.sfo"), name, cap);
-    else
-        ps5tool_title_name((const char *)file_text, load(id, "param.json"), name, cap);
+    if (kind != PS5TOOL_PS4)
+        ps5tool_title_name((const char *)file_text, load(APPMETA, id, "param.json"), name, cap);
+    else if (!ps5tool_sfo_title(file_text, load(APPMETA_PS4, id, "param.sfo"), name, cap))
+        ps5tool_sfo_title(file_text, load(APPMETA, id, "param.sfo"), name, cap);
 }
 
 static int games(void)
@@ -99,8 +112,10 @@ static int games(void)
             break;
         while (ps5tool_next_name(block, (size_t)got, &at, id, sizeof id))
         {
+            /* The name becomes part of a path only once it is known to be a title id. */
+            int valid = ps5tool_valid_title_id(id);
             enum ps5tool_kind kind =
-                ps5tool_kind(id, exists(id, "param.json"), exists(id, "param.sfo"));
+                ps5tool_kind(id, valid && has_param_json(id), valid && has_param_sfo(id));
             if (kind == PS5TOOL_NOT_LISTED)
                 continue;
             if (count == MAX_TITLES)
@@ -139,8 +154,7 @@ static int launch(const char *id)
     /* The check comes before anything is asked of the console; see ps5tool_launch_refusal.
      * A bad id never becomes part of a path either. */
     int valid = ps5tool_valid_title_id(id);
-    const char *refusal = ps5tool_launch_refusal(id, valid && exists(id, "param.json"),
-                                                 valid && exists(id, "param.sfo"));
+    const char *refusal = ps5tool_launch_refusal(id, valid && has_param_json(id), valid && has_param_sfo(id));
     if (refusal)
     {
         printf("ps5tool: not starting %s: %s.\n", valid ? id : "it", refusal);

@@ -16,7 +16,8 @@ place itself.
 
 > **Tried on one console** (CFI-1115A, firmware 13.60): `games --all` listed its 14 titles
 > with their names, and `launch` started a PS5 homebrew title. The console closed PS5Term
-> to do so. Starting a retail game was not tried.
+> to do so. Starting a retail game was not tried,
+> and neither was a list with a PS4 title in it.
 
 ## What you need
 
@@ -33,7 +34,8 @@ One line per installed title, sorted by title id: the id, its kind and its name.
 | `ps4` | A PS4 title |
 | `other` | Something else the console keeps a PS5-style entry for, such as its own apps |
 
-The list is read from the console's own title folders (`/user/appmeta`). Nothing is changed.
+The list is read from the console's own title folders (`/user/appmeta`, and for PS4 titles also
+`/system_data/priv/appmeta`). Nothing is changed.
 
 ## `launch TITLEID`
 
