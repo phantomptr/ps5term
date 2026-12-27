@@ -197,6 +197,52 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(channel.makefile('rb').read(),b'/data\n')
         channel.close()
 
+    def test_only_a_computer_that_vanished_loses_its_place(self):
+        """All four places are taken and two computers fall silent, as when a cable is pulled. New
+        ones get in after a while; the two that are only quiet, a shell and an SFTP, stay."""
+        import signal, time
+        key=paramiko.ECDSAKey.generate(bits=256)
+        self.install_key(key)
+        identity=self.root/'client-key'; key.write_private_key_file(str(identity)); identity.chmod(0o600)
+        options=['-o','BatchMode=yes','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null',
+                 '-o','LogLevel=ERROR','-o','ConnectTimeout=5','-o','IdentitiesOnly=yes','-o','IdentityAgent=none',
+                 '-i',str(identity)]
+        def quit(p):
+            p.kill(); p.wait(); p.stdin.close(); p.stdout.close()
+        def opened(*words):
+            p=subprocess.Popen(words,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            os.set_blocking(p.stdout.fileno(),False)
+            self.addCleanup(quit,p)
+            return p
+        def shell(): return opened('ssh','-tt',*options,'-p',str(self.port),'ps5term@127.0.0.1')
+        def replies(p,line,expected,limit=8):
+            p.stdin.write(line.encode()+b'\n'); p.stdin.flush()
+            seen=b''; end=time.monotonic()+limit
+            while time.monotonic()<end and p.poll() is None:
+                seen+=p.stdout.read() or b''
+                if expected in seen: return True
+                time.sleep(0.05)
+            return False
+        def gets_in(limit):
+            end=time.monotonic()+limit
+            while time.monotonic()<end:
+                p=shell()
+                if replies(p,'pwd',b'/data'): return p
+                time.sleep(0.5)
+        quiet=shell(); self.assertTrue(replies(quiet,'pwd',b'/data'))
+        sftp=opened('sftp',*options,'-P',str(self.port),'ps5term@127.0.0.1')
+        self.assertTrue(replies(sftp,'pwd',b'/data'))
+        gone=[shell(),shell()]
+        for p in gone:
+            self.assertTrue(replies(p,'pwd',b'/data'))
+            p.send_signal(signal.SIGSTOP)
+        self.assertIsNone(gets_in(3),'a place was taken from a computer that may still be there')
+        self.assertIsNotNone(gets_in(40),'nobody gets in after a computer vanished')
+        self.assertIsNotNone(gets_in(40),'only one of the two places came free')
+        self.assertIsNone(gets_in(15),'a computer that is still there lost its place')
+        self.assertTrue(replies(quiet,'pwd',b'/data'),'the quiet shell was thrown out')
+        self.assertTrue(replies(sftp,'pwd',b'/data'),'the quiet SFTP was thrown out')
+
     def test_linux_eof_follows_all_buffered_input(self):
         transport=self.linux_session().get_transport()
         channel=transport.open_session(timeout=5);channel.settimeout(10)

@@ -53,8 +53,11 @@ class Connection
     {
         return draining_;
     }
-    // A terminal session may sit quiet for hours; a dead peer is TCP keepalive's job.
+    // A terminal session may sit quiet for hours; Service frees its slot only when a peer that
+    // was asked for a sign of life gives none and the slot is needed.
     bool long_lived() const noexcept;
+    // Asks the peer for an answer, any answer. False: it could not be asked.
+    bool ask_for_life() noexcept;
     void set_time(std::uint64_t monotonic_us) noexcept
     {
         now_ = monotonic_us;

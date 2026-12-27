@@ -74,6 +74,11 @@ at most 30 seconds, and forgotten after ten quiet minutes. Other addresses are n
 the service; moving it to a separate worker requires measured need and bounded
 shutdown. Disabling SSH or exiting the app closes all owned connections.
 
+While all four are taken, a client that was silent for 10 seconds is asked for a sign of
+life (`keepalive@openssh.com`). If nothing comes back for 10 seconds, a new connection may
+take its place, so computers that fell asleep or lost their cable cannot lock SSH. A client
+that answers keeps its place, however quiet its terminal is.
+
 The service generates an ECDSA P-256 host key and a 192-bit random password.
 Settings reveals the password until hidden again. Options → Square (USB: F3)
 opens Change password. Enter a new password and confirmation, then use R2

@@ -106,6 +106,20 @@ bool Connection::long_lived() const noexcept
             return true;
     return false;
 }
+bool Connection::ask_for_life() noexcept
+{
+    if (!ssh_ || !accepted_ || draining_)
+        return false;
+    // The request OpenSSH uses for this. A peer that does not know it must refuse it (RFC 4254,
+    // section 4), which is as good an answer.
+    static constexpr std::string_view request = "keepalive@openssh.com";
+    std::array<byte, request.size()> name{};
+    std::copy(request.begin(), request.end(), name.begin());
+    const int result = wolfSSH_global_request(ssh_, name.data(), name.size(), 1);
+    if (!tolerate(result))
+        close();
+    return true;
+}
 
 int Connection::auth_types(WOLFSSH *, void *opaque)
 {

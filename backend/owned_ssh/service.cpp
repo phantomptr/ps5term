@@ -15,10 +15,11 @@ struct Service::Client
     int fd;
     unsigned budget = 0;
     std::uint64_t started = 0, last_io = 0, now = 0, drain_started = 0, hold_until = 0;
+    std::uint64_t last_heard = 0, asked = 0; // asked: for a sign of life, not answered yet
     std::uint32_t address = 0;
     std::unique_ptr<Connection> connection;
     explicit Client(int socket, std::uint64_t time)
-        : fd(socket), started(time), last_io(time), now(time)
+        : fd(socket), started(time), last_io(time), now(time), last_heard(time)
     {
     }
     ~Client()
@@ -36,7 +37,8 @@ struct Service::Client
         if (count > 0)
         {
             self.budget -= count;
-            self.last_io = self.now;
+            self.last_io = self.last_heard = self.now;
+            self.asked = 0;
             return count;
         }
         if (count == 0)
@@ -190,6 +192,10 @@ bool Service::listen_on(std::uint32_t where, unsigned port) noexcept
 // Time from connect to a completed login. A person reads the host-key question and
 // types the password; idle strangers lose their slot to new connections anyway.
 static constexpr std::uint64_t login_grace_us = 60000000ULL;
+// A computer whose cable was pulled never says goodbye, and its shell may stay quiet for hours.
+// While every slot is taken, a peer that was quiet this long is asked for a sign of life; if
+// none comes for as long again, a new connection may have its slot.
+static constexpr std::uint64_t quiet_us = 10000000ULL;
 void Service::tick(std::uint64_t now) noexcept
 {
     if (listener_ < 0)
@@ -209,12 +215,18 @@ void Service::tick(std::uint64_t now) noexcept
         if (slot == clients_.end())
         {
             // Silent connections must not lock out a real login: replace the oldest
-            // that has not authenticated. Authenticated sessions are never displaced.
+            // that has not authenticated. Authenticated sessions are displaced only when
+            // their computer is gone.
             auto oldest = clients_.end();
             for (auto it = clients_.begin(); it != clients_.end(); ++it)
                 if (!(*it)->connection->authenticated() &&
                     (oldest == clients_.end() || (*it)->started < (*oldest)->started))
                     oldest = it;
+            if (oldest == clients_.end())
+                for (auto it = clients_.begin(); it != clients_.end(); ++it)
+                    if ((*it)->asked && now - (*it)->asked > quiet_us &&
+                        (oldest == clients_.end() || (*it)->last_heard < (*oldest)->last_heard))
+                        oldest = it;
             if (oldest != clients_.end())
             {
                 oldest->reset();
@@ -254,6 +266,8 @@ void Service::tick(std::uint64_t now) noexcept
             *slot = std::move(client);
         }
     }
+    const bool full =
+        std::all_of(clients_.begin(), clients_.end(), [](const auto &c) { return !!c; });
     for (auto &client : clients_)
     {
         if (!client)
@@ -264,6 +278,9 @@ void Service::tick(std::uint64_t now) noexcept
         client->now = now;
         client->connection->set_time(now);
         client->connection->tick();
+        if (full && !client->asked && now - client->last_heard > quiet_us &&
+            client->connection->ask_for_life())
+            client->asked = now;
         if (!client->connection->draining())
             client->drain_started = 0;
         if (client->connection->draining() && !client->drain_started)
