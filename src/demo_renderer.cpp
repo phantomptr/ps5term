@@ -285,6 +285,14 @@ const std::uint8_t *atlas_for(unsigned style) noexcept
            : style == 4 ? font::atlas4
                         : font::atlas2;
 }
+// The characters of font::extra_codes, drawn at this size too.
+const std::uint8_t *extra_for(unsigned style) noexcept
+{
+    return style == 1   ? font::extra1
+           : style == 3 ? font::extra3
+           : style == 4 ? font::extra4
+                        : font::extra2;
+}
 void draw_text(std::uint32_t *pixels, unsigned x, unsigned y, std::string_view value,
                unsigned scale, Color color) noexcept
 {
@@ -790,36 +798,9 @@ bool Canvas::glyph(unsigned x, unsigned y, std::uint32_t code_point, Color color
         at = find(0xFFFD);
     if (at)
     {
-        const auto *source = font::extra2 + static_cast<std::size_t>(at - first) * 10 * 20;
-        if (style == 2)
-            draw_coverage(pixels_, x, y, source, width, height, foreground);
-        else
-        {
-            // Resample the 10x20 Unicode atlas into the chosen cell (ASCII has native atlases):
-            // an area average, so small text keeps its accents and large text stays smooth.
-            std::uint8_t coverage[15 * 30];
-            for (unsigned row = 0; row < height; ++row)
-                for (unsigned col = 0; col < width; ++col)
-                {
-                    // Source rectangle in 1/(width*height) units of the 10x20 cell.
-                    const unsigned x0 = col * 10, x1 = (col + 1) * 10, y0 = row * 20,
-                                   y1 = (row + 1) * 20;
-                    unsigned sum = 0, area = 0;
-                    for (unsigned sy = y0 / height; sy * height < y1 && sy < 20; ++sy)
-                        for (unsigned sx = x0 / width; sx * width < x1 && sx < 10; ++sx)
-                        {
-                            const unsigned ox = std::min(x1, (sx + 1) * width) -
-                                                std::max(x0, sx * width),
-                                           oy = std::min(y1, (sy + 1) * height) -
-                                                std::max(y0, sy * height);
-                            sum += source[sy * 10 + sx] * ox * oy;
-                            area += ox * oy;
-                        }
-                    coverage[row * width + col] =
-                        static_cast<std::uint8_t>(area ? (sum + area / 2) / area : 0);
-                }
-            draw_coverage(pixels_, x, y, coverage, width, height, foreground);
-        }
+        const auto *source =
+            extra_for(style) + static_cast<std::size_t>(at - first) * width * height;
+        draw_coverage(pixels_, x, y, source, width, height, foreground);
     }
     return known;
 }

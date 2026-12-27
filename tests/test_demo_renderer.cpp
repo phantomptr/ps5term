@@ -7,6 +7,7 @@
  */
 
 #include "demo_renderer.hpp"
+#include "text_metrics.hpp"
 
 #include <gtest/gtest.h>
 
@@ -119,6 +120,41 @@ TEST(TerminalFont, UnicodeGlyphsFillTheirCells)
     EXPECT_FALSE(canvas.glyph(96, 226, 0x4E2D, ps5::demo::Color::white)); // No CJK in the atlas.
     EXPECT_GT(pixels(), 0U); // A visible replacement, never a blank that hides text.
     EXPECT_FALSE(canvas.glyph(0xffffffff, 0xffffffff, 0x2588, ps5::demo::Color::white));
+}
+// "ü" is a "u" with two dots: at every text size the letter itself is the same, so an accented
+// letter is as sharp as the plain ones beside it and stands on the same line.
+TEST(TerminalFont, AccentedLettersMatchPlainOnesAtEverySize)
+{
+    constexpr std::size_t words = 0x1000000 / sizeof(std::uint32_t);
+    constexpr std::uint32_t background = 0xff000000;
+    const auto draw = [&](std::uint32_t code_point, unsigned style)
+    {
+        std::vector<std::uint32_t> buffer(words, background);
+        ps5::demo::Canvas canvas(buffer.data());
+        EXPECT_TRUE(canvas.glyph(0, 0, code_point, ps5::demo::Color::white, style));
+        return buffer;
+    };
+    for (const unsigned style : {1U, 2U, 3U, 4U})
+    {
+        const unsigned width = term::text_metrics::advance(style),
+                       height = term::text_metrics::height(style);
+        const auto plain = draw('u', style), accented = draw(0x00FC, style);
+        unsigned ink = 0, different = 0;
+        for (unsigned y = height * 6 / 10; y < height; ++y)
+            for (unsigned x = 0; x < width; ++x)
+            {
+                const std::size_t at = static_cast<std::size_t>(y) * 1920 + x;
+                ink += plain[at] != background;
+                different += plain[at] != accented[at];
+            }
+        EXPECT_GT(ink, 0U) << style;
+        EXPECT_EQ(different, 0U) << style;
+        // A full block still fills its cell, so drawn boxes have no gaps.
+        const auto block = draw(0x2588, style);
+        EXPECT_EQ(static_cast<unsigned>(std::count(block.begin(), block.end(), 0xffffffffU)),
+                  width * height)
+            << style;
+    }
 }
 // Where the PS5 keeps the pixel x, y: the formula the renderer drew with before it had a frame
 // of its own in ordinary memory.

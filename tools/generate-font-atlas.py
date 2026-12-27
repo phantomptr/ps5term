@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Bake the pinned OFL font into antialiased cells; run with Pillow 12.0.0.
-ASCII exists at every UI size. The terminal size also gets a sorted table of
-extra glyphs. Box drawing and block elements are drawn to fill the cell exactly,
-because font outlines leave gaps between rows at this line height.
+Every UI size has ASCII and a sorted table of extra glyphs (accents, Cyrillic,
+Greek, symbols), so all letters of a word are equally sharp. Box drawing and block
+elements are drawn to fill the cell exactly, because font outlines leave gaps
+between rows at this line height.
 """
 import hashlib
 import json
@@ -152,6 +153,16 @@ def main():
         for start in range(0, len(pixels), 32):
             output.append(','.join(map(str, pixels[start:start + 32])) + ',')
         output.append('};')
+    drawn = {code: draw_box for code in range(0x2500, 0x2580)}
+    drawn.update({code: draw_block for code in range(0x2580, 0x25A0)})
+    codes = {code for first, last in EXTRA_FROM_FONT for code in range(first, last + 1)
+             if code in available and unicodedata.category(chr(code)) not in ('Cn', 'Mn', 'Cc', 'Cf')}
+    codes.update(drawn)
+    table = sorted(codes)
+    output.append('inline constexpr std::uint32_t extra_codes[] = {')
+    for start in range(0, len(table), 12):
+        output.append(','.join(hex(c) for c in table[start:start + 12]) + ',')
+    output.append('};')
     for style, size, width, height in [(1, 12, 7, 16), (2, 16, 10, 20), (3, 24, 15, 30), (4, 20, 12, 24)]:
         font = ImageFont.truetype(str(path), size * 2)
         def from_font(code):
@@ -163,14 +174,6 @@ def main():
         for code in range(32, 127):
             pixels.extend(from_font(code))
         emit(f'atlas{style}', pixels)
-        if style != 2:
-            continue
-        drawn = {code: draw_box for code in range(0x2500, 0x2580)}
-        drawn.update({code: draw_block for code in range(0x2580, 0x25A0)})
-        codes = {code for first, last in EXTRA_FROM_FONT for code in range(first, last + 1)
-                 if code in available and unicodedata.category(chr(code)) not in ('Cn', 'Mn', 'Cc', 'Cf')}
-        codes.update(drawn)
-        table = sorted(codes)
         extra = bytearray()
         for code in table:
             if code in drawn:
@@ -178,14 +181,10 @@ def main():
                 extra.extend(image.tobytes())
             else:
                 extra.extend(from_font(code))
-        output.append('inline constexpr std::uint32_t extra_codes[] = {')
-        for start in range(0, len(table), 12):
-            output.append(','.join(hex(c) for c in table[start:start + 12]) + ',')
-        output.append('};')
-        emit('extra2', extra)
+        emit(f'extra{style}', extra)
     output.append('} // namespace ps5::demo::font\n')
     (ROOT / 'src/font_atlas.hpp').write_text('\n'.join(output))
-    print('terminal glyphs beyond ASCII:', len(table))
+    print('glyphs beyond ASCII, in every size:', len(table))
 
 
 if __name__ == '__main__':
