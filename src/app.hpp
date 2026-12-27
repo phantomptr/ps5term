@@ -197,6 +197,7 @@ class App
     void theme_model(TerminalModel &model) noexcept;
     Research research_;
     bool settings_open_ = false, ssh_enabled_ = false, settings_error_ = false;
+    bool not_saved_ = false; // the last choice in Settings could not be written
     bool password_visible_ = false;
     PasswordEntry password_entry_;
     const char *password_result_ = "";

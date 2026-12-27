@@ -1,5 +1,13 @@
 # What's new in PS5Term
 
+## 00.001.010 (2026-12-27)
+
+- **SSH no longer gets stuck full.** Four computers that fell asleep or lost their network while
+  connected kept everyone else out until you pressed Restart SSH. Now they make room.
+- **Accented, Cyrillic and Greek letters are sharp** on buttons and headings, and in every text
+  size.
+- **Settings tells you when a choice cannot be saved**, for example because the drive is full.
+
 ## 00.001.009 (2026-12-24)
 
 - **SSH works again after rest mode** by itself. Before, it stayed silent until you pressed

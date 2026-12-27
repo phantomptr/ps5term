@@ -717,7 +717,7 @@ void App::tick(std::uint64_t now) noexcept
 void App::cycle_language() noexcept
 {
     const unsigned next = (i18n::selected() + 1) % i18n::count();
-    (void)settings_.set_language(next);
+    not_saved_ = !settings_.set_language(next);
     i18n::select(next, i18n::system_language());
 }
 void App::theme_model(TerminalModel &m) noexcept
@@ -738,14 +738,14 @@ void App::use_theme(unsigned theme) noexcept
 void App::cycle_theme() noexcept
 {
     const unsigned next = (current_theme() + 1) % theme_count;
-    (void)settings_.set_theme(next);
+    not_saved_ = !settings_.set_theme(next);
     use_theme(next);
 }
 void App::cycle_text_size() noexcept
 {
     // Small, normal, medium (style 4: it came later), large.
     text_style_ = text_style_ == 1 ? 2 : text_style_ == 2 ? 4 : text_style_ == 4 ? 3 : 1;
-    (void)settings_.set_text_style(text_style_);
+    not_saved_ = !settings_.set_text_style(text_style_);
     output_selection_ = false;
     sync_terminal_size();
 }
@@ -1678,6 +1678,8 @@ void App::draw_settings(ps5::demo::Canvas &c) noexcept
                      to_unsigned(ui::theme_button.y + 24), 8, palette[i + 1 + (i > 3)]);
     }
     c.text(96, 764, tr("Looks and controls"), 2, muted);
+    if (not_saved_) // The choice holds until the app is closed, as on a full drive.
+        c.text(680, 764, tr("Cannot save in /data/ps5term"), 2, red);
     say(110, 876, tr("Mouse speed"), 220, text);
     char speed[16];
     std::snprintf(speed, sizeof(speed), "%u.%02ux", ui::speeds[speed_] / 100,
@@ -2758,6 +2760,7 @@ void App::set_speed(std::size_t index) noexcept
         return;
     speed_ = index;
     bool saved = ui::save_speed(data_directory, speed_file, speed_);
+    not_saved_ = !saved;
     log_.line("speed %u%% saved=%d", ui::speeds[speed_], saved ? 1 : 0);
 }
 void App::move_selection(std::uint32_t p) noexcept
