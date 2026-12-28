@@ -44,10 +44,11 @@ struct AppTest
         return false;
     }
     static void run(const std::string &launcher, const std::string &request,
-                    const std::string &terminfo, bool key_mode)
+                    const std::string &terminfo, bool key_mode, int after_exit = 0)
     {
         FakeLoader loader;
         loader.key_mode = key_mode;
+        loader.after_exit = after_exit;
         loader.request_path = request;
         loader.start(true);
         App app;
@@ -68,6 +69,34 @@ struct AppTest
         for (int i = 0; i < 5; ++i)
             app.tick(now += 10000);
         type(app, "run " + launcher + " x");
+        if (after_exit)
+        {
+            // A slow app: every look at the program is 100 ms after the last one, so reading
+            // what it printed takes far longer than a second.
+            const auto ended = [](App &a) { return screen_has(a.model_, "exited with status 0"); };
+            const auto slow_ticks = [&](int limit)
+            {
+                for (int i = 0; i < limit && !ended(app); ++i)
+                {
+                    app.tick(now += 100000);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+                return ended(app);
+            };
+            if (after_exit == 1)
+            {
+                assert(slow_ticks(3000));
+                assert(screen_has(app.model_, "line 20000 of a long answer")); // Nothing is lost.
+            }
+            else
+            {
+                assert(!slow_ticks(200)); // Still printing: shown, not cut off...
+                app.key(Key::interrupt, 0);
+                assert(slow_ticks(5)); // ...until Ctrl+C gives the tab back.
+            }
+            loader.thread.join();
+            return;
+        }
         assert(wait_for(app, now, [](App &a) { return screen_has(a.model_, "name?"); }));
         assert(!app.active_connection().native()); // Cooked: the line editor collects a line.
         type(app, "Ada");
@@ -118,7 +147,9 @@ int main()
     std::fclose(file);
     term::AppTest::run(launcher, request, terminfo, false);
     term::AppTest::run(launcher, request, terminfo, true);
+    term::AppTest::run(launcher, request, terminfo, false, 1);
+    term::AppTest::run(launcher, request, terminfo, false, 2);
     std::system((std::string("rm -rf ") + directory).c_str());
     std::puts("PASS: run through the app: line editor, full-screen keys, Ctrl+C, and a program "
-              "that asks for single keys");
+              "that asks for single keys; output after the exit is kept, and Ctrl+C ends it");
 }

@@ -105,7 +105,7 @@ bool Connection::interrupt() noexcept
     if (!connected())
         return false;
     if (program_mode_) // SIGINT, as a TTY would send on Ctrl+C; or give up a slow launch.
-        return program_.interrupt() || program_.cancel();
+        return interrupt_program();
     if (native_ || linux_)
     {
         const char etx = '\x03';
@@ -170,13 +170,13 @@ platform::IoResult Connection::transport_write(void *context, const char *bytes,
     {
         // No TTY turns Ctrl+C into a signal for the program, so PS5Term does: the byte becomes
         // SIGINT and is not passed on.
-        const char *interrupt = self.program_interrupt_key_
+        const bool ended = self.program_.state() == platform::ProgramRunner::State::finished;
+        const char *interrupt = self.program_interrupt_key_ && !ended
                                     ? nullptr // The program asked for Ctrl+C as a key.
                                     : static_cast<const char *>(std::memchr(bytes, '\x03', size));
         if (interrupt == bytes)
         {
-            if (!self.program_.interrupt())
-                self.program_.cancel();
+            self.interrupt_program();
             return {1, platform::IoState::ok, 0};
         }
         if (interrupt)
@@ -210,7 +210,10 @@ platform::IoResult Connection::transport_read(void *context, char *bytes, std::s
     {
         const auto result = self.program_.read(bytes, size);
         if (result.count)
+        {
+            self.program_output_seen_ = true;
             self.note_program_output(bytes, result.count);
+        }
         return result;
     }
     if (self.native_)
@@ -369,7 +372,14 @@ void Connection::start_program(TerminalModel &model) noexcept
     program_mode_ = true;
     program_raw_ = program_keys_ = program_interrupt_key_ = false;
     std::memset(program_tail_, 0, sizeof program_tail_);
-    program_ended_at_ = 0;
+    program_quiet_since_ = 0;
+    program_leave_ = false;
+}
+bool Connection::interrupt_program() noexcept
+{
+    if (program_.state() == platform::ProgramRunner::State::finished)
+        return program_leave_ = true; // Nobody is left to signal: stop showing its output.
+    return program_.interrupt() || program_.cancel();
 }
 void Connection::tick_program(TerminalModel &model, std::uint64_t now) noexcept
 {
@@ -382,17 +392,20 @@ void Connection::tick_program(TerminalModel &model, std::uint64_t now) noexcept
     // Never feed anything of PS5Term's own between the program's bytes: its escape
     // sequences can arrive split across reads (seen on the console: ESC[?1049h cut in two
     // never switched screens). Newline mode is set once, in start_program().
+    program_output_seen_ = false;
     transport_.pump(model, {this, transport_write, transport_read});
     program_raw_ = model.alternate_screen() || program_keys_;
     status_ = program_raw_ ? N_("PS5 program running full screen: keys go to it")
                            : N_("PS5 program running: Enter sends a line, Ctrl+C interrupts");
     if (program_.state() == platform::ProgramRunner::State::finished)
     {
-        if (!program_ended_at_)
-            program_ended_at_ = now ? now : 1;
-        // Its last output can trail the exit report a little; a child it left running may
-        // hold the output open, so do not wait for ever.
-        if (program_.output_closed() || transport_.eof() || now - program_ended_at_ > 1000000)
+        // Much of its output can still be on the way when it exits, so the wait counts from
+        // the last of it. A child it left running may hold the output open in silence: a
+        // second of that is enough. One that keeps printing is shown until Ctrl+C.
+        if (!program_quiet_since_ || program_output_seen_)
+            program_quiet_since_ = now ? now : 1;
+        if (program_leave_ || program_.output_closed() || transport_.eof() ||
+            now - program_quiet_since_ > 1000000)
             finish_program(model);
     }
 }

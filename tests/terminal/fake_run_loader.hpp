@@ -102,6 +102,8 @@ struct FakeLoader
     std::thread thread;
     std::atomic<bool> got_interrupt{false};
     std::string received_arguments;
+    // It ends at once; its output arrives afterwards (1), or a child never stops printing (2).
+    int after_exit = 0;
     bool key_mode = false; // The program first asks for single keys and Ctrl+C as a key.
     void start(bool interrupt_kills)
     {
@@ -141,6 +143,40 @@ struct FakeLoader
         const int control = connect_to(request.port);
         put(control, std::string("control ") + request.token + "\n");
         put(control, "started 42\n");
+        if (after_exit)
+        {
+            put(control, "exited 0\n");
+            char line[80];
+            for (int i = 1; after_exit == 2 || i <= 20000; ++i)
+            {
+                const int length = std::snprintf(
+                    line, sizeof line, "line %d of a long answer, wide enough to fill it\n", i);
+                std::size_t sent = 0;
+                while (sent < static_cast<std::size_t>(length))
+                {
+                    const auto n = send(data, line + sent, static_cast<std::size_t>(length) - sent,
+                                        MSG_NOSIGNAL);
+                    if (n <= 0)
+                        break;
+                    sent += static_cast<std::size_t>(n);
+                }
+                if (sent < static_cast<std::size_t>(length))
+                    break; // PS5Term closed the output.
+            }
+            if (after_exit == 1)
+            {
+                // A child holds the output open and prints nothing: the tab must not wait for it.
+                char byte;
+                while (recv(data, &byte, 1, 0) > 0)
+                {
+                }
+            }
+            close(data);
+            close(control);
+            close(stranger);
+            close(listener);
+            return;
+        }
         // The program: a prompt, a line, then a full screen with raw keys until Ctrl+C.
         put(data, "name? ");
         const auto name = line_from(data);

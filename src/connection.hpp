@@ -152,7 +152,11 @@ class Connection
     void note_program_output(const char *bytes, std::size_t size) noexcept;
     bool program_keys_ = false, program_interrupt_key_ = false;
     char program_tail_[8] = {};
-    std::uint64_t program_ended_at_ = 0;
+    // After the program's exit: when its output last moved, and Ctrl+C from the user, who does
+    // not want to wait for the rest.
+    std::uint64_t program_quiet_since_ = 0;
+    bool program_output_seen_ = false, program_leave_ = false;
+    bool interrupt_program() noexcept;
     void start_program(TerminalModel &model) noexcept;
     void tick_program(TerminalModel &model, std::uint64_t now) noexcept;
     void finish_program(TerminalModel &model) noexcept;
