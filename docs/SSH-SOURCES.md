@@ -11,6 +11,9 @@
 - wolfSSL v5.9.4-stable: <https://github.com/wolfSSL/wolfssl/tree/v5.9.4-stable>.
 - wolfSSH v1.6.0-stable: <https://github.com/wolfSSL/wolfssh/tree/v1.6.0-stable>.
 - PS5 payload SDK v0.50: <https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50>.
+- PS5 payload SDK startup code, development version of 2026-12-23 (dfcd88c5) with changes, in
+  `third_party/sdk-crt` (see its README): linked into `run`'s launcher, `lxrun` and `ps5tool`
+  for firmware 14.23, 14.40 and 14.42.
 
 Crypto archive URLs and SHA256 values are pinned in `tools/prepare-ssh.py`.
 All four source projects above use GPL licensing; retain their notices and

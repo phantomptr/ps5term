@@ -10,7 +10,7 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 | Requirement | PS5Term |
 |---|---|
 | A published GitHub release with one `.zip` of the app folder, folder at the top | `dist/PS5Term-<version>.zip` contains `FAKE99260/` only |
-| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.010` |
+| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.011` |
 | A title ID no other listed app uses | `FAKE99260` is PS5Term's own record |
 | Release tag equals the record's `version` | for example tag `00.001.006` |
 | 512×512 icon at a stable URL pinned to the tag | `sce_sys/icon0.png`, 512×512 PNG |

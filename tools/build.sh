@@ -430,6 +430,8 @@ bash "$root/tools/build-run-payload.sh"
 bash "$root/tools/build-native-linux.sh"
 # `ps5tool` lists installed titles and starts one; it goes to the same loader.
 bash "$root/tools/build-ps5-tools.sh"
+python3 "$root/tools/check-payload-firmware.py" \
+    "$root/assets/backend/"{ps5term-run,lxrun,ps5tool,ps5titles}.elf
 mkdir -p "$app/assets"
 cp "$build/generated/build-info.json" "$app/assets/build-info.json"
 python3 "$root/tools/app_distribution.py" --root "$root" --app "$app"

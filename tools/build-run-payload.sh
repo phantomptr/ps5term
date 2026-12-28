@@ -13,6 +13,7 @@ if [[ ! -x "$sdk/bin/prospero-clang" ]]; then
     unzip -qo "$cache/sdk.zip" -d "$cache"
 fi
 export PS5_PAYLOAD_SDK="$sdk"
-make -C "$root/tooling/run-payload" OUT="$root/build/run-payload" -B
+crt=$(bash "$root/tools/build-sdk-crt.sh") # knows newer firmware than the SDK's own
+make -C "$root/tooling/run-payload" OUT="$root/build/run-payload" CRT="$crt" -B
 cp "$root/build/run-payload/ps5term-run.elf" "$root/assets/backend/ps5term-run.elf"
 sha256sum "$root/assets/backend/ps5term-run.elf" "$root/build/run-payload/ps5term-term-test.elf"

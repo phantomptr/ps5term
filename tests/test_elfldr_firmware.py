@@ -42,7 +42,7 @@ static int waitpid(pid_t pid, int *status, int options)
 @FUNCTIONS@
 int main(void)
 {
-    const uint32_t versions[] = {0x13600000, 0x14000000, 0x14220000};
+    const uint32_t versions[] = {0x13600000, 0x14000000, 0x14420000};
     for (int i = 0; i < 4; ++i) {
         firmware = versions[i < 3 ? i : 1];
         stop_status = i < 3 ? 0x057f : 0x0b7f; /* last: SIGSEGV instead of SIGTRAP */
@@ -74,7 +74,7 @@ class ElfldrFirmwareTests(unittest.TestCase):
                                     text=True).stdout.splitlines()
         self.assertEqual(output[0], '0 599 -1 58 90')  # 13.60: inject the syscall
         self.assertEqual(output[1], '0 0 15 63 90')    # 14.00: stop after libkernel's own call
-        self.assertEqual(output[2], '0 0 15 63 90')    # 14.22
+        self.assertEqual(output[2], '0 0 15 63 90')    # 14.42
         self.assertEqual(output[3].split()[0], '-1')   # any other stop is a failure
         # The spawn path must use both helpers.
         spawn = source[source.index('\nelfldr_spawn('):]

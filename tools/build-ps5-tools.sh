@@ -9,14 +9,15 @@ sdk="$root/.deps/backend/sdk-v0.50/ps5-payload-sdk"
 out="$root/build/ps5-tools"
 mkdir -p "$out"
 export PS5_PAYLOAD_SDK="$sdk"
+crt=$(bash "$root/tools/build-sdk-crt.sh") # knows newer firmware than the SDK's own
 # The two Sony libraries hold the foreground user and the title launcher.
-"$sdk/bin/prospero-clang" -O1 -Wall -Wextra -Werror -o "$out/ps5tool.elf" \
-    "$root/tooling/ps5-tools/ps5tool.c" -lSceUserService -lSceSystemService
+"$sdk/bin/prospero-clang" -O1 -Wall -Wextra -Werror -nostartfiles -Wno-unused-command-line-argument -o "$out/ps5tool.elf" \
+    "$root/tooling/ps5-tools/ps5tool.c" "$crt" -lSceUserService -lSceSystemService
 # The app hands this out to /data like lxrun; it is built from source and never committed.
 mkdir -p "$root/assets/backend"
 cp "$out/ps5tool.elf" "$root/assets/backend/ps5tool.elf"
 # The list alone, without the libraries that starting a title needs (see the source).
-"$sdk/bin/prospero-clang" -O1 -Wall -Wextra -Werror -Wno-unused-function -DPS5TOOL_LIST_ONLY \
-    -o "$out/ps5titles.elf" "$root/tooling/ps5-tools/ps5tool.c"
+"$sdk/bin/prospero-clang" -O1 -Wall -Wextra -Werror -nostartfiles -Wno-unused-command-line-argument -Wno-unused-function -DPS5TOOL_LIST_ONLY \
+    -o "$out/ps5titles.elf" "$root/tooling/ps5-tools/ps5tool.c" "$crt"
 cp "$out/ps5titles.elf" "$root/assets/backend/ps5titles.elf"
 sha256sum "$out/ps5tool.elf" "$out/ps5titles.elf"

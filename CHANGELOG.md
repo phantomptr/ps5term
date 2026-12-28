@@ -1,5 +1,13 @@
 # What's new in PS5Term
 
+## 00.001.011 (2026-12-28)
+
+- **`run`, `lx`, `games` and `launch` can start on firmware 14.23, 14.40 and 14.42.** Until now
+  they always ended with "the launcher did not start" there. Not tested on a PS5 with one of these
+  versions yet: if it still happens to you, please tell us.
+- **The end of a long output is no longer lost** when a program prints a lot and the app is slow.
+- **Ctrl+C gives you the tab back** when something keeps printing after its program has ended.
+
 ## 00.001.010 (2026-12-27)
 
 - **SSH no longer gets stuck full.** Four computers that fell asleep or lost their network while
