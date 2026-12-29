@@ -111,6 +111,7 @@ class ProgramRunner
     std::array<char, 160> control_line_{};
     std::size_t control_size_ = 0;
     std::array<char, 160> failure_{};
+    bool folder_closed_ = false; // Other users may not pass through the app's folder.
     bool killed_ = false;
     int status_ = 0;
     // One request file serves every tab, so only one launch may be between writing it and

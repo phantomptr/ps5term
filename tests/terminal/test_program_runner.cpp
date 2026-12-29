@@ -87,6 +87,8 @@ int main()
                (info.st_mode & 0777) == 0644);
         assert(stat((std::string(directory) + "/run").c_str(), &info) == 0 &&
                (info.st_mode & 0711) == 0711);
+        // The app's folder was 0700 (mkdtemp): others may now pass through, not list it (#4).
+        assert(stat(directory, &info) == 0 && (info.st_mode & 0777) == 0711);
         // Cooked: the app's line editor sends a whole line.
         assert(tab.connection.submit("Ada"));
         assert(tab.wait_for("FULL SCREEN"));

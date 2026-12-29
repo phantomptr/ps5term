@@ -123,6 +123,17 @@ void install_terminfo(const char *source, const char *directory) noexcept
         ::unlink(partial);
     delete[] entry;
 }
+// Lets other users pass through a folder to a name they know; they still cannot list it, and
+// what is closed inside stays closed. True when it is so.
+bool open_for_passing(const char *folder) noexcept
+{
+    struct stat st
+    {
+    };
+    if (::stat(folder, &st) || !S_ISDIR(st.st_mode))
+        return false;
+    return (st.st_mode & 0011) == 0011 || ::chmod(folder, (st.st_mode & 07777) | 0011) == 0;
+}
 } // namespace
 
 ProgramRunner *ProgramRunner::launching_ = nullptr;
@@ -161,6 +172,7 @@ bool ProgramRunner::start(std::string_view arguments, std::string_view cwd, unsi
 {
     close_all();
     failure_[0] = '\0';
+    folder_closed_ = false;
     killed_ = false;
     status_ = 0;
     control_size_ = 0;
@@ -248,6 +260,14 @@ bool ProgramRunner::start(std::string_view arguments, std::string_view cwd, unsi
         *slash = '\0';
         ::mkdir(directory, 0711);
         ::chmod(directory, 0711);
+        // The app's own folder around it is made 0700. Some loaders run the launcher as a user
+        // who then cannot even get to the request (firmware 14.42, issue #4).
+        slash = std::strrchr(directory, '/');
+        if (slash && slash != directory)
+        {
+            *slash = '\0';
+            folder_closed_ = !open_for_passing(directory);
+        }
     }
     // Written whole, then renamed: a launcher never reads half a request.
     char partial[540];
@@ -324,9 +344,11 @@ void ProgramRunner::tick() noexcept
         if (control_ >= 0)
             read_control();
         if (state_ == State::waiting && now_ms() >= deadline_)
-            fail(control_ >= 0 ? "run: the program did not start in time"
-                               : "run: the launcher did not start (is the loader on 9021 an "
-                                 "ELF loader?)");
+            fail(control_ >= 0    ? "run: the program did not start in time"
+                 : folder_closed_ ? "run: the launcher may not enter /data/ps5term. Type chmod 711 "
+                                    "/data/ps5term, then try again."
+                                  : "run: the launcher did not start (is the loader on 9021 an "
+                                    "ELF loader?)");
         return;
     }
     if (state_ == State::running && control_ >= 0)

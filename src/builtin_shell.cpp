@@ -11,6 +11,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <new>
+#include <optional>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -336,6 +337,65 @@ bool blank(const char *s, std::size_t size) noexcept
         if (s[i] != ' ' && s[i] != '\t')
             return false;
     return true;
+}
+// chmod's MODE applied to a file's mode: an octal number, or letters (u+x, go-w, a=r,u+w).
+std::optional<mode_t> changed_mode(std::string_view text, mode_t mode, bool folder) noexcept
+{
+    if (text.empty())
+        return std::nullopt;
+    if (text[0] >= '0' && text[0] <= '9')
+    {
+        unsigned number = 0;
+        for (const char ch : text)
+        {
+            if (ch < '0' || ch > '7' || (number = number * 8 + unsigned(ch - '0')) > 07777)
+                return std::nullopt;
+        }
+        return static_cast<mode_t>(number);
+    }
+    std::size_t at = 0;
+    const auto peek = [&] { return at < text.size() ? text[at] : '\0'; };
+    for (;;)
+    {
+        mode_t who = 0;
+        for (;; ++at)
+        {
+            if (peek() == 'u')
+                who |= 0700;
+            else if (peek() == 'g')
+                who |= 0070;
+            else if (peek() == 'o')
+                who |= 0007;
+            else if (peek() == 'a')
+                who |= 0777;
+            else
+                break;
+        }
+        if (!who)
+            who = 0777;
+        const char action = peek();
+        if (action != '+' && action != '-' && action != '=')
+            return std::nullopt;
+        mode_t bits = 0;
+        for (++at; peek() && peek() != ','; ++at)
+        {
+            if (peek() == 'r')
+                bits |= 0444;
+            else if (peek() == 'w')
+                bits |= 0222;
+            else if (peek() == 'x' || (peek() == 'X' && (folder || (mode & 0111))))
+                bits |= 0111;
+            else if (peek() != 'X')
+                return std::nullopt;
+        }
+        bits &= who;
+        if (action == '=')
+            mode &= ~who;
+        mode = action == '-' ? mode & ~bits : mode | bits;
+        if (at == text.size())
+            return mode;
+        ++at; // the comma; another change must follow
+    }
 }
 } // namespace
 // ---- Construction / reset ----
@@ -2488,14 +2548,12 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
     {
         if (argc < 3)
         {
-            usage("chmod OCTAL-MODE FILE...");
+            usage("chmod MODE FILE... (755, u+x, go-w)");
             return;
         }
-        char *end = nullptr;
-        const auto parsed = std::strtoul(argv[1], &end, 8);
-        if (!*argv[1] || !end || *end || parsed > 07777)
+        if (!changed_mode(argv[1], 0, false))
         {
-            diagnostic("chmod: invalid octal mode\n", 2);
+            diagnostic("chmod: MODE is a number like 755, or letters like u+x or go-w\n", 2);
             return;
         }
         for (int i = 2; i < argc; ++i)
@@ -2506,7 +2564,12 @@ void BuiltinShell::execute_command(int argc, char **argv) noexcept
                 error(errno);
                 return;
             }
-            if (::chmod(target.data(), static_cast<mode_t>(parsed)) < 0)
+            struct stat st
+            {
+            };
+            if (::stat(target.data(), &st) < 0 ||
+                ::chmod(target.data(),
+                        *changed_mode(argv[1], st.st_mode & 07777, S_ISDIR(st.st_mode))) < 0)
             {
                 error(errno);
                 return;

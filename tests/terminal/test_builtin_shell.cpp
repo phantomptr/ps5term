@@ -405,6 +405,27 @@ int main()
     run(a, "chmod 0755 newfile");
     auto perms = fs::status(directory / "newfile").permissions();
     assert((perms & fs::perms::owner_exec) != fs::perms::none);
+    for (const auto &[mode, expected] : {std::pair<const char *, unsigned>{"700", 0700},
+                                         {"o+x", 0701},
+                                         {"go-x,g+r", 0740},
+                                         {"a=r", 0444},
+                                         {"u=rw,go=", 0600},
+                                         {"+x", 0711},
+                                         {"a-x", 0600},
+                                         {"a+X", 0600},
+                                         {"u+x", 0700},
+                                         {"a+X", 0711}})
+    {
+        run(a, (std::string("chmod ") + mode + " newfile").c_str());
+        assert(a.exit_status() == 0);
+        assert(static_cast<unsigned>(fs::status(directory / "newfile").permissions()) == expected);
+    }
+    for (const char *mode : {"o+", "o", "x+o", "o+x,", "o+q", "8", "o+x7"})
+    {
+        run(a, (std::string("chmod ") + mode + " newfile").c_str());
+        assert((a.exit_status() == 0) == (std::string_view(mode) == "o+"));
+    }
+    assert(static_cast<unsigned>(fs::status(directory / "newfile").permissions()) == 0711);
     // stat
     result = run(a, "stat newfile");
     assert(result.find("regular") != std::string::npos);

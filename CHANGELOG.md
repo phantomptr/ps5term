@@ -1,5 +1,12 @@
 # What's new in PS5Term
 
+## 00.001.012 (2026-12-29)
+
+- **`run`, `lx`, `games` and `launch` work on firmware 14.42 without a trick.** With some loaders
+  they still ended with "the launcher did not start", because PS5Term's own folder was closed to
+  the launcher. A user found this on a real PS5 and tested the same change by hand. Thank you!
+- **`chmod` takes letters too**, such as `chmod u+x file` or `chmod go-w file`.
+
 ## 00.001.011 (2026-12-28)
 
 - **`run`, `lx`, `games` and `launch` can start on firmware 14.23, 14.40 and 14.42.** Until now

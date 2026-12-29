@@ -144,9 +144,9 @@ afterwards is a few small files (settings and SSH keys).
 - The terminal draws Latin, Greek, Cyrillic, box drawing, and Chinese, Japanese and Korean
   text. Arabic, Hebrew, Thai, Indic scripts and emoji show a replacement mark there (the
   app's own screens are translated into every language above).
-- Firmware 13.60 on a phat console (CFI-1115A) is the only hardware tested so far. `run` and
-  what builds on it (`lx`, `web`, `launch`...) have a fix for firmware 14.xx that we could not
-  try ourselves. Reports from other firmware are welcome.
+- We can only test on firmware 13.60 and a phat console (CFI-1115A). A user confirmed `lx`,
+  `games`, SSH and the built-in Linux on 14.42 (CFI-1216A). Reports from other firmware are
+  welcome.
 
 ## Controls
 
