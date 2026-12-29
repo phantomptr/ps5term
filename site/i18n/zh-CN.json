@@ -125,7 +125,7 @@
   "new.guide.text": "它会问你想做什么，并带你开始：文件、Linux、电脑连接或操作方式。",
   "new.guide.title": "入门指南",
   "new.kicker": "新功能",
-  "new.programs.text": "<b>run</b>、<b>lx</b> 和 <b>games</b> 可以在 14.23、14.40 和 14.42 上启动。我们无法在这些版本上测试，欢迎告诉我们结果。",
+  "new.programs.text": "<b>run</b>、<b>lx</b> 和 <b>games</b> 可以在 14.23、14.40 和 14.42 上启动。有用户已在 14.42 上确认可用。",
   "new.programs.title": "新固件也能运行 PS5 程序",
   "new.room.text": "已睡眠的电脑会给下一台让出位置。ü、é、Я 等字母在各处都清晰。",
   "new.room.title": "SSH 不再卡住",
