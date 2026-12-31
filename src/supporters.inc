@@ -60,7 +60,6 @@ constexpr std::string_view supporter_names[] = {
     "hernanr1993",
     "J. R. Acosta",
     "Joey Lam",
-    "kuttenkop de kutjelikker",
     "mais",
     "Mehmet",
     "Niko",
