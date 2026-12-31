@@ -122,8 +122,6 @@
   "nav.theme_label": "Világos vagy sötét téma",
   "nav.theme_title": "Világos vagy sötét",
   "new.all": "Minden változás",
-  "new.guide.text": "Megkérdezi, mit szeretnél, és mutatja az utat: fájlok, Linux, a számítógéped vagy az irányítás.",
-  "new.guide.title": "Útmutató a kezdéshez",
   "new.kicker": "Újdonságok",
   "new.programs.text": "A <b>run</b>, az <b>lx</b> és a <b>games</b> elindulhat 14.23, 14.40 és 14.42 alatt. Egy felhasználó 14.42-n megerősítette.",
   "new.programs.title": "PS5-programok újabb firmware-en",
@@ -131,6 +129,8 @@
   "new.room.title": "Az SSH már nem akad el",
   "new.ssh.text": "Az SSH magától újra megnyílik. A <b>poweroff</b> pedig a beépített Linuxból visszavisz a PS5 shelljébe.",
   "new.ssh.title": "SSH a pihenő mód után",
+  "new.thanks.text": "Egy adomány a PhantomPtr összes projektjét támogatja, nem csak egy alkalmazást. Ezért mindegyik ugyanazoknak az embereknek mond köszönetet.",
+  "new.thanks.title": "Köszönöm",
   "new.title": "Új a legutóbbi verziókban",
   "ssh.copied": "Másolva",
   "ssh.copy": "Másolás",
@@ -146,8 +146,10 @@
   "support.crypto.text": "A címek és QR-kódok a PS5Upload oldalán vannak; ugyanaz a tárca.",
   "support.crypto.title": "Kripto",
   "support.discord": "Kérdéseket, más firmware-ekről szóló beszámolókat és ötleteket szívesen fogadunk.",
+  "support.family": "Egy adomány a PhantomPtr összes projektjét támogatja, nem csak egy alkalmazást. Ezért mindegyik ugyanazoknak az embereknek mond köszönetet.",
   "support.kofi": "Kártya vagy PayPal, egyszer vagy havonta.",
   "support.lead": "A PS5Term ingyenes. Egy kávé nekem, vagy tokenek a kódot író AI-nak segítenek, hogy folytatódjon.",
   "support.more": "PhantomPtr-től ez is: <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>, hogy játékokat, appokat és homebrew-kat küldj a PS5-ödre, és bármelyik képernyőről játssz rajta.",
+  "support.stars": "{n} csillag, mindenkinek egy",
   "support.title": "Köszönöm"
 }

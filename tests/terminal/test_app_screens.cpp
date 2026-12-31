@@ -28,7 +28,7 @@ struct AppTest
 {
     static constexpr std::size_t words = 1920 * 1080, margin = 1920;
     static constexpr std::uint32_t guard = 0x12345678;
-    static constexpr unsigned screens = 16;
+    static constexpr unsigned screens = 18;
     static void show(App &app, unsigned screen)
     {
         using Button = ui::SettingsButton;
@@ -67,6 +67,15 @@ struct AppTest
         case 9:
             app.open_settings();
             app.settings_action(Button::environments);
+            break;
+        case 16: // the stars coming in
+        case 17: // and a name that is lit
+            app.open_settings();
+            app.settings_action(Button::about);
+            app.open_thanks();
+            assert(app.thanks_fit_); // every supporter's name has its place on the screen
+            if (screen == 17)
+                app.step_thanks(1);
             break;
         default:
             app.open_guide();

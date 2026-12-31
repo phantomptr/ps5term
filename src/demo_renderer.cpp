@@ -501,6 +501,35 @@ void Canvas::line(int x0, int y0, int x1, int y1, unsigned thickness, Color colo
         }
 }
 
+void Canvas::light(int center_x, int center_y, int radius_x, int radius_y, Color color,
+                   unsigned strength) noexcept
+{
+    if (radius_x <= 0 || radius_y <= 0)
+        return;
+    const auto ink = static_cast<std::uint32_t>(color);
+    for (int y = std::max(0, center_y - radius_y);
+         y < std::min(static_cast<int>(frame_height), center_y + radius_y); ++y)
+        for (int x = std::max(0, center_x - radius_x);
+             x < std::min(static_cast<int>(frame_width), center_x + radius_x); ++x)
+        {
+            // In 4096ths of the way to the edge, squared.
+            const long dx = (x - center_x) * 4096L / radius_x,
+                       dy = (y - center_y) * 4096L / radius_y;
+            const long left = 4096 - (dx * dx + dy * dy) / 4096;
+            if (left > 0)
+                blend_pixel(pixels_, static_cast<unsigned>(x), static_cast<unsigned>(y), ink,
+                            static_cast<unsigned>(left * left / 4096 * strength / 4096));
+        }
+}
+void Canvas::take(std::uint32_t *copy) const noexcept
+{
+    static_assert(pixels == std::size_t{frame_width} * frame_height);
+    std::memcpy(copy, pixels_, pixels * sizeof *copy);
+}
+void Canvas::put(const std::uint32_t *copy) noexcept
+{
+    std::memcpy(pixels_, copy, pixels * sizeof *copy);
+}
 void Canvas::circle(unsigned center_x, unsigned center_y, unsigned radius, Color color) noexcept
 {
     ring(center_x, center_y, radius, radius, color);

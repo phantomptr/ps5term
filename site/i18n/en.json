@@ -122,8 +122,6 @@
   "nav.theme_label": "Switch light or dark",
   "nav.theme_title": "Light or dark",
   "new.all": "All changes",
-  "new.guide.text": "It asks what you would like to do and shows the way: files, Linux, your computer or the controls.",
-  "new.guide.title": "A Guide to start with",
   "new.kicker": "What's new",
   "new.programs.text": "<b>run</b>, <b>lx</b> and <b>games</b> can start on 14.23, 14.40 and 14.42. A user confirmed it on 14.42.",
   "new.programs.title": "PS5 programs on newer firmware",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH no longer gets stuck",
   "new.ssh.text": "SSH opens again by itself. And <b>poweroff</b> takes you from the built-in Linux back to the PS5's shell.",
   "new.ssh.title": "SSH after rest mode",
+  "new.thanks.text": "A gift supports every PhantomPtr project, not just one app. That's why each of them thanks the same people.",
+  "new.thanks.title": "Thank you",
   "new.title": "New in the latest versions",
   "ssh.copied": "Copied",
   "ssh.copy": "Copy",
@@ -146,8 +146,10 @@
   "support.crypto.text": "Addresses and QR codes are on PS5Upload's site; it's the same wallet.",
   "support.crypto.title": "Crypto",
   "support.discord": "Questions, reports from other firmware and ideas are welcome.",
+  "support.family": "A gift supports every PhantomPtr project, not just one app. That's why each of them thanks the same people.",
   "support.kofi": "Card or PayPal, once or monthly.",
   "support.lead": "PS5Term is free. A coffee for me, or tokens for the AI that writes the code, keeps it going.",
   "support.more": "Also by PhantomPtr: <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>, to send games, apps and homebrew to your PS5 and play it from any screen.",
+  "support.stars": "{n} stars, one for each of you",
   "support.title": "Thank you"
 }

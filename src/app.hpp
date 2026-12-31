@@ -217,6 +217,25 @@ class App
     void draw_settings(ps5::demo::Canvas &canvas) noexcept;
     bool about_open_ = false; // The About page, shown in place of Settings.
     void draw_about(ps5::demo::Canvas &canvas) noexcept;
+    bool about_thanks_ = false; // About's focus: its Thank you button, else Back.
+                                // The Thank you page, opened from About (app_thanks.cpp).
+  public:
+    static constexpr int thanks_most = 240; // names there is room for
+
+  private:
+    bool thanks_open_ = false, thanks_fit_ = true;
+    int thanks_name_ = -1; // the one that is lit
+    unsigned thanks_size_ = 2;
+    std::uint64_t thanks_since_ = 0, thanks_lit_ = 0, thanks_next_ = 0;
+    std::array<ui::Rect, thanks_most> thanks_places_{};
+    std::unique_ptr<std::uint32_t[]> thanks_sky_; // the part that never moves, while it is open
+    void open_about() noexcept;
+    void close_about() noexcept; // or the page opened from it, first
+    void open_thanks() noexcept;
+    void close_thanks() noexcept;
+    void step_thanks(int direction) noexcept;
+    void draw_thanks(ps5::demo::Canvas &canvas) noexcept;
+    void thanks_hints(ps5::demo::Canvas &canvas) noexcept;
     // Linux environments, shown in place of Settings. State comes from the guest's
     // `ps5term-env list --json`, run (like every change) on a guest agent session.
     bool environments_open_ = false;

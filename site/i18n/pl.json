@@ -122,8 +122,6 @@
   "nav.theme_label": "Przełącz jasny lub ciemny",
   "nav.theme_title": "Jasny lub ciemny",
   "new.all": "Wszystkie zmiany",
-  "new.guide.text": "Pyta, co chcesz zrobić, i pokazuje drogę: pliki, Linux, komputer albo sterowanie.",
-  "new.guide.title": "Przewodnik na początek",
   "new.kicker": "Co nowego",
   "new.programs.text": "<b>run</b>, <b>lx</b> i <b>games</b> mogą działać na 14.23, 14.40 i 14.42. Użytkownik potwierdził to na 14.42.",
   "new.programs.title": "Programy PS5 na nowszym firmware",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH już się nie blokuje",
   "new.ssh.text": "SSH otwiera się znowu samo. A <b>poweroff</b> przenosi z wbudowanego Linuksa z powrotem do powłoki PS5.",
   "new.ssh.title": "SSH po trybie spoczynku",
+  "new.thanks.text": "Darowizna wspiera wszystkie projekty PhantomPtr, a nie tylko jedną aplikację. Dlatego każdy z nich dziękuje tym samym osobom.",
+  "new.thanks.title": "Dziękuję",
   "new.title": "Nowości w ostatnich wersjach",
   "ssh.copied": "Skopiowano",
   "ssh.copy": "Kopiuj",
@@ -146,8 +146,10 @@
   "support.crypto.text": "Adresy i kody QR są na stronie PS5Upload; to ten sam portfel.",
   "support.crypto.title": "Krypto",
   "support.discord": "Pytania, raporty z innych wersji firmware i pomysły są mile widziane.",
+  "support.family": "Darowizna wspiera wszystkie projekty PhantomPtr, a nie tylko jedną aplikację. Dlatego każdy z nich dziękuje tym samym osobom.",
   "support.kofi": "Karta lub PayPal, jednorazowo lub co miesiąc.",
   "support.lead": "PS5Term jest darmowy. Kawa dla mnie albo tokeny dla AI, która pisze kod, pomagają go rozwijać.",
   "support.more": "Także od PhantomPtr: <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>, by wysyłać gry, aplikacje i homebrew na PS5 i grać na nim z dowolnego ekranu.",
+  "support.stars": "{n} gwiazdek, po jednej dla każdego z was",
   "support.title": "Dziękuję"
 }

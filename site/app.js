@@ -151,6 +151,28 @@ async function showRelease() {
   }
 }
 
+/** The heart of stars over the supporters' names; without it the names still stand there. */
+let heart = null;
+async function showThanks() {
+  const host = document.getElementById("star-heart");
+  if (!host) return;
+  try {
+    const { drawStarHeart } = await import("./thanks/starHeart.js");
+    const items = [...document.querySelectorAll("#thanks-names li")];
+    const anonymous = Number(host.dataset.unnamed);
+    const rest = t("support.stars", "{n} stars, one for each of you", { n: items.length + anonymous });
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    heart?.end();
+    heart = drawStarHeart(host, { names: items.map((li) => li.textContent), anonymous, rest, still });
+    items.forEach((li, i) => {
+      li.onpointerenter = () => heart.light(i);
+      li.onpointerleave = () => heart.light(null);
+    });
+  } catch {
+    /* only the picture is missing */
+  }
+}
+
 /** The questions and answers (faq/): a link to one question opens it. */
 function openAsked() {
   const el = document.getElementById(location.hash.slice(1));
@@ -165,4 +187,5 @@ loadWords().then(() => {
   root.classList.remove("i18n-wait");
   openAsked();
   showRelease();
+  showThanks();
 });

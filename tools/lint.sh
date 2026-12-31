@@ -39,6 +39,7 @@ while IFS= read -r script; do
 done < <(find tools -maxdepth 1 -type f -name '*.sh' -print)
 bash tools/validate-assets.sh
 python3 tools/generate-i18n.py >/dev/null
+if command -v node >/dev/null; then node scripts/supporters.mjs >/dev/null; fi
 
 python3 - <<'PY'
 from pathlib import Path

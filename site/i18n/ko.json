@@ -122,8 +122,6 @@
   "nav.theme_label": "라이트/다크 전환",
   "nav.theme_title": "라이트 또는 다크",
   "new.all": "모든 변경 사항",
-  "new.guide.text": "무엇을 하고 싶은지 묻고 파일, Linux, 컴퓨터 연결, 조작법으로 안내합니다.",
-  "new.guide.title": "처음을 위한 가이드",
   "new.kicker": "새로운 기능",
   "new.programs.text": "<b>run</b>, <b>lx</b>, <b>games</b>를 14.23, 14.40, 14.42에서도 시작할 수 있습니다. 14.42에서는 한 사용자가 확인했습니다.",
   "new.programs.title": "더 새로운 펌웨어에서도 PS5 프로그램",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH가 더 이상 막히지 않습니다",
   "new.ssh.text": "SSH가 저절로 다시 열립니다. <b>poweroff</b>를 입력하면 내장 Linux에서 PS5 셸로 돌아갑니다.",
   "new.ssh.title": "휴식 모드 후 SSH",
+  "new.thanks.text": "후원은 앱 하나가 아니라 PhantomPtr의 모든 프로젝트에 도움이 됩니다. 그래서 모든 프로젝트가 같은 분들께 감사를 전합니다.",
+  "new.thanks.title": "감사합니다",
   "new.title": "최신 버전의 새로운 점",
   "ssh.copied": "복사됨",
   "ssh.copy": "복사",
@@ -146,8 +146,10 @@
   "support.crypto.text": "주소와 QR 코드는 PS5Upload 사이트에 있습니다. 같은 지갑입니다.",
   "support.crypto.title": "암호화폐",
   "support.discord": "질문, 다른 펌웨어에서의 보고, 아이디어 모두 환영합니다.",
+  "support.family": "후원은 앱 하나가 아니라 PhantomPtr의 모든 프로젝트에 도움이 됩니다. 그래서 모든 프로젝트가 같은 분들께 감사를 전합니다.",
   "support.kofi": "카드나 PayPal, 한 번 또는 매달.",
   "support.lead": "PS5Term은 무료입니다. 저에게 커피 한 잔, 혹은 코드를 쓰는 AI에게 토큰을 보내 주시면 개발을 이어 갈 수 있습니다.",
   "support.more": "PhantomPtr의 다른 작품: <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>. 게임, 앱, 홈브루를 PS5로 보내고 어떤 화면에서든 플레이하세요.",
+  "support.stars": "별 {n}개, 한 분에 하나씩",
   "support.title": "감사합니다"
 }

@@ -162,6 +162,15 @@ void draw_icon(ps5::demo::Canvas &c, Icon icon, unsigned left, unsigned top, Col
         c.rectangle(left + 11, top + 9, 2, 6, color);
         c.rectangle(left + 11, top + 17, 2, 2, color);
         break;
+    case Icon::heart:
+        c.circle(left + 7, top + 8, 5, color);
+        c.circle(left + 17, top + 8, 5, color);
+        for (int i = 0; i < 6; ++i) // Strokes from both sides to the tip fill it.
+        {
+            c.line(x + 4 + i * 2, y + 11 - i / 2, x + 12, y + 20, 2, color);
+            c.line(x + 20 - i * 2, y + 11 - i / 2, x + 12, y + 20, 2, color);
+        }
+        break;
     }
 }
 

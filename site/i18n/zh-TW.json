@@ -122,8 +122,6 @@
   "nav.theme_label": "切換淺色或深色",
   "nav.theme_title": "淺色或深色",
   "new.all": "所有更新",
-  "new.guide.text": "它會問你想做什麼，並帶你開始：檔案、Linux、電腦連線或操作方式。",
-  "new.guide.title": "入門指南",
   "new.kicker": "新功能",
   "new.programs.text": "<b>run</b>、<b>lx</b> 和 <b>games</b> 可以在 14.23、14.40 和 14.42 上啟動。有使用者已在 14.42 上確認可用。",
   "new.programs.title": "新韌體也能執行 PS5 程式",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH 不再卡住",
   "new.ssh.text": "SSH 會自動重新開啟。<b>poweroff</b> 可從內建 Linux 回到 PS5 的 shell。",
   "new.ssh.title": "休息模式後的 SSH",
+  "new.thanks.text": "每一份支持都會幫助 PhantomPtr 的所有專案，而不只是某一個應用程式。因此，每個專案都感謝同樣的這些人。",
+  "new.thanks.title": "致謝",
   "new.title": "最新版本的變化",
   "ssh.copied": "已複製",
   "ssh.copy": "複製",
@@ -146,8 +146,10 @@
   "support.crypto.text": "位址和 QR 碼在 PS5Upload 的網站上；是同一個錢包。",
   "support.crypto.title": "加密貨幣",
   "support.discord": "歡迎發問、回報其他韌體上的情況，或提出想法。",
+  "support.family": "每一份支持都會幫助 PhantomPtr 的所有專案，而不只是某一個應用程式。因此，每個專案都感謝同樣的這些人。",
   "support.kofi": "信用卡或 PayPal，一次或每月。",
   "support.lead": "PS5Term 是免費的。請我喝杯咖啡，或替寫程式的 AI 買點 token，就能讓它繼續走下去。",
   "support.more": "PhantomPtr 的另一個作品：<a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>，把遊戲、App 和自製程式傳送到你的 PS5，並在任何螢幕上暢玩。",
+  "support.stars": "{n} 顆星，每人一顆",
   "support.title": "致謝"
 }

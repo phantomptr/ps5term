@@ -10,6 +10,7 @@
 #include "i18n.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -48,6 +49,13 @@ class Canvas final
               unsigned spread, Color color, unsigned strength) noexcept;
     // Everything drawn so far, `alpha` of 256 of the way to `color`.
     void shade(Color color, unsigned alpha) noexcept;
+    // A soft oval light, `strength` of 255 in its middle and nothing at its edge.
+    void light(int center_x, int center_y, int radius_x, int radius_y, Color color,
+               unsigned strength) noexcept;
+    // The whole picture, out to memory of `pixels` words and back.
+    static constexpr std::size_t pixels = std::size_t{1920} * 1080;
+    void take(std::uint32_t *copy) const noexcept;
+    void put(const std::uint32_t *copy) noexcept;
     void circle(unsigned center_x, unsigned center_y, unsigned radius, Color color) noexcept;
     void ring(unsigned center_x, unsigned center_y, unsigned radius, unsigned thickness,
               Color color) noexcept;

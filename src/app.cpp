@@ -145,10 +145,24 @@ void App::key(Key k, char ch) noexcept
     }
     if (settings_open_ && about_open_)
     {
-        // About is read-only: every key that means "back" returns to Settings.
+        if (k == Key::left || k == Key::right || k == Key::tab)
+        {
+            if (thanks_open_)
+                step_thanks(k == Key::left ? -1 : 1);
+            else
+                about_thanks_ = !about_thanks_;
+            return;
+        }
+        if (about_thanks_ && !thanks_open_ &&
+            (k == Key::enter || (k == Key::character && ch == ' ')))
+        {
+            open_thanks();
+            return;
+        }
+        // Nothing else to do here: every key that means "back" goes back.
         if (k == Key::escape || k == Key::enter || k == Key::backspace ||
             (k == Key::character && ch == ' ') || k == Key::function)
-            about_open_ = false;
+            close_about();
         return;
     }
     if (k == Key::tools)
@@ -815,8 +829,17 @@ void App::controller(std::uint32_t p, std::uint32_t held) noexcept
     }
     if (settings_open_ && about_open_)
     {
-        if (p & 0x6000) // Circle or Cross
-            about_open_ = false;
+        if (p & 0x00a0) // D-pad left or right
+        {
+            if (thanks_open_)
+                step_thanks(p & 0x0080 ? -1 : 1);
+            else
+                about_thanks_ = !about_thanks_;
+        }
+        else if (p & 0x4000 && about_thanks_ && !thanks_open_)
+            open_thanks();
+        else if (p & 0x6000) // Circle or Cross
+            close_about();
         return;
     }
     if (settings_open_)
@@ -1065,6 +1088,8 @@ void App::draw(ps5::demo::Canvas &c) noexcept
         draw_password(c);
     else if (guide_open_)
         draw_guide(c);
+    else if (settings_open_ && about_open_ && thanks_open_)
+        draw_thanks(c);
     else if (settings_open_ && about_open_)
         draw_about(c);
     else if (settings_open_ && keys_open_)
@@ -1799,9 +1824,11 @@ void App::draw_about(ps5::demo::Canvas &c) noexcept
     }
 
     label_button(c, ui::help_back, tr("Back to Settings"), 4, text);
-    c.text(1500, 966, tr("Made with love for the PS5 scene."), 2, muted);
+    label_button(c, ui::about_thanks_button, tr("Thank you"), 4, text, Icon::heart);
+    c.text(1500, 1026, tr("Made with love for the PS5 scene."), 2, muted);
     if (last_input_ == InputKind::controller)
-        key_hints(c, 84, 1018, {{"Circle", tr("Back")}});
+        key_hints(c, 84, 1018,
+                  {{"D-pad", tr("Choose")}, {"Cross", tr("Open")}, {"Circle", tr("Back")}});
     else if (last_input_ == InputKind::keyboard)
         key_hints(c, 84, 1018, {{"Esc", tr("Back")}});
 }
@@ -1999,7 +2026,7 @@ void App::mouse(const MouseSample &s, std::uint64_t now) noexcept
         else if (search_open_)
             close_search();
         else if (settings_open_ && about_open_)
-            about_open_ = false;
+            close_about();
         else if (settings_open_ && keys_open_)
         {
             if (keys_waiting_)
@@ -2298,7 +2325,9 @@ void App::settings_click() noexcept
     if (about_open_)
     {
         if (ui::help_back.contains(pointer_.x, pointer_.y))
-            about_open_ = false;
+            close_about();
+        else if (!thanks_open_ && ui::about_thanks_button.contains(pointer_.x, pointer_.y))
+            open_thanks();
         return;
     }
     if (keys_open_)
@@ -2406,7 +2435,7 @@ void App::settings_action(ui::SettingsButton button) noexcept
         close_settings();
         break;
     case ui::SettingsButton::about:
-        about_open_ = true;
+        open_about();
         break;
     case ui::SettingsButton::language:
         cycle_language();
@@ -2726,11 +2755,24 @@ void App::clear_screen() noexcept
     drag_mode_ = 0;
     scroll_ = 0;
 }
+void App::open_about() noexcept
+{
+    about_open_ = true;
+    about_thanks_ = false;
+}
+void App::close_about() noexcept
+{
+    if (thanks_open_)
+        close_thanks();
+    else
+        about_open_ = false;
+}
 void App::open_settings() noexcept
 {
     close_search();
     output_selection_ = false;
     settings_open_ = true;
+    close_thanks();
     about_open_ = false;
     environments_open_ = false;
     close_keys();
@@ -2746,6 +2788,7 @@ void App::open_settings() noexcept
 void App::close_settings() noexcept
 {
     settings_open_ = false;
+    close_thanks();
     about_open_ = false;
     environments_open_ = false;
     close_keys();
@@ -2921,7 +2964,7 @@ bool App::focused(const ui::Rect &r) const noexcept
         return false;
     const auto same = [&r](const ui::Rect &other) { return r.x == other.x && r.y == other.y; };
     if (about_open_)
-        return same(ui::help_back);
+        return same(about_thanks_ && !thanks_open_ ? ui::about_thanks_button : ui::help_back);
     if (environments_open_)
     {
         const auto rect = ui::env_button_rect(environments_focus_);

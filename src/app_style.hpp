@@ -51,7 +51,8 @@ enum class Icon : unsigned char
     computer,
     pad,
     prompt,
-    warning
+    warning,
+    heart
 };
 constexpr unsigned icon_size = 24;
 void draw_icon(ps5::demo::Canvas &c, Icon icon, unsigned x, unsigned y, Color color) noexcept;

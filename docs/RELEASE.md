@@ -10,7 +10,7 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
 | Requirement | PS5Term |
 |---|---|
 | A published GitHub release with one `.zip` of the app folder, folder at the top | `dist/PS5Term-<version>.zip` contains `FAKE99260/` only |
-| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.012` |
+| `sce_sys/param.json` committed, with `titleId` and a `contentVersion` raised every release | `FAKE99260`, `00.001.013` |
 | A title ID no other listed app uses | `FAKE99260` is PS5Term's own record |
 | Release tag equals the record's `version` | for example tag `00.001.006` |
 | 512×512 icon at a stable URL pinned to the tag | `sce_sys/icon0.png`, 512×512 PNG |
@@ -42,6 +42,9 @@ Checked against the catalog's `docs/submitting.md` and `catalog/verify.py` on 20
    the account that owns `phantomptr/ps5term`.
 
 Never replace a published asset. A fix is a new version with a new tag.
+
+Before a release, copy the newest `client/src/data/supporters.json` from PS5Upload's `main` to
+`site/thanks/supporters.json` and run `node scripts/supporters.mjs --write`.
 
 After a release, refresh the website: "What's new" in `site/index.html` (all languages,
 `node scripts/site-i18n.mjs --write`), pictures that show a version, and the example version in

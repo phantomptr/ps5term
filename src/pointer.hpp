@@ -385,6 +385,8 @@ constexpr Rect help_password{settings_columns[0], 416, settings_column, 48},
     help_retry{settings_columns[1], 416, settings_column, 48},
     help_back{settings_columns[0], 952, settings_column, 48},
     help_about{settings_columns[1], 952, settings_column, 48};
+// On About; not where Settings has its About button, or a double click there would press it.
+constexpr Rect about_thanks_button{settings_columns[2], 952, settings_column, 48};
 SettingsButton settings_button_at(int px, int py) noexcept;
 
 // Linux environments screen (Settings > Linux environments): one row per environment, then

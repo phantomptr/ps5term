@@ -1533,3 +1533,7 @@ code {
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+/* ── The supporters' sky (thanks/thanksSky.css is shared with the other projects) ── */
+.thanks-sky { margin: 28px 0; }
+.thanks-family { max-width: 640px; margin: 1.25rem auto 0; opacity: 0.85; }

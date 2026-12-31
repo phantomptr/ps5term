@@ -122,8 +122,6 @@
   "nav.theme_label": "التبديل بين الفاتح والداكن",
   "nav.theme_title": "فاتح أو داكن",
   "new.all": "كل التغييرات",
-  "new.guide.text": "يسألك عمّا تريد فعله ويرشدك: الملفات أو Linux أو حاسوبك أو أزرار التحكم.",
-  "new.guide.title": "دليل للبداية",
   "new.kicker": "الجديد",
   "new.programs.text": "يمكن تشغيل <b>run</b> و<b>lx</b> و<b>games</b> على 14.23 و14.40 و14.42. وقد أكّد ذلك أحد المستخدمين على 14.42.",
   "new.programs.title": "برامج PS5 على إصدارات أحدث",
@@ -131,6 +129,8 @@
   "new.room.title": "‏SSH لا يعلق بعد الآن",
   "new.ssh.text": "يفتح SSH من جديد تلقائيًا. ويعيدك <b>poweroff</b> من Linux المدمج إلى shell جهاز PS5.",
   "new.ssh.title": "SSH بعد وضع الراحة",
+  "new.thanks.text": "كل تبرّع يدعم جميع مشاريع PhantomPtr، لا تطبيقًا واحدًا فقط. لهذا يشكر كل مشروع منها الأشخاص أنفسهم.",
+  "new.thanks.title": "شكرًا",
   "new.title": "الجديد في أحدث الإصدارات",
   "ssh.copied": "تم النسخ",
   "ssh.copy": "نسخ",
@@ -146,8 +146,10 @@
   "support.crypto.text": "العناوين ورموز QR موجودة على موقع PS5Upload؛ إنها المحفظة نفسها.",
   "support.crypto.title": "العملات المشفرة",
   "support.discord": "الأسئلة والتقارير من إصدارات البرنامج الثابت الأخرى والأفكار مرحّب بها.",
+  "support.family": "كل تبرّع يدعم جميع مشاريع PhantomPtr، لا تطبيقًا واحدًا فقط. لهذا يشكر كل مشروع منها الأشخاص أنفسهم.",
   "support.kofi": "بطاقة أو PayPal، مرة واحدة أو شهريًا.",
   "support.lead": "‏PS5Term مجاني. قهوة لي، أو رموز للذكاء الاصطناعي الذي يكتب الكود، تُبقيه مستمرًا.",
   "support.more": "أيضًا من PhantomPtr: <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>، لإرسال الألعاب والتطبيقات وhomebrew إلى PS5 واللعب عليه من أي شاشة.",
+  "support.stars": "{n} نجمة، واحدة لكل منكم",
   "support.title": "شكرًا"
 }

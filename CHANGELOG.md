@@ -1,5 +1,10 @@
 # What's new in PS5Term
 
+## 00.001.013 (2026-12-31)
+
+- **A thank-you to everyone who supports us.** Settings > About PS5Term > Thank you shows a heart
+  of stars, one for each person, and their names.
+
 ## 00.001.012 (2026-12-29)
 
 - **`run`, `lx`, `games` and `launch` work on firmware 14.42 without a trick.** With some loaders

@@ -122,8 +122,6 @@
   "nav.theme_label": "ライト／ダークを切り替え",
   "nav.theme_title": "ライトかダーク",
   "new.all": "すべての変更",
-  "new.guide.text": "やりたいことを聞いて、ファイル、Linux、パソコンからの接続、操作方法へ案内します。",
-  "new.guide.title": "はじめてのガイド",
   "new.kicker": "新着情報",
   "new.programs.text": "<b>run</b>、<b>lx</b>、<b>games</b> が 14.23、14.40、14.42 でも起動できるようになりました。14.42 ではユーザーが動作を確認しています。",
   "new.programs.title": "新しいファームウェアでもPS5プログラム",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH が詰まらなくなりました",
   "new.ssh.text": "SSH が自動でまた開きます。<b>poweroff</b> で内蔵 Linux から PS5 のシェルに戻れます。",
   "new.ssh.title": "レストモード後の SSH",
+  "new.thanks.text": "ご支援は1つのアプリだけでなく、PhantomPtr のすべてのプロジェクトを支えています。だから、どのプロジェクトも同じみなさんに感謝を伝えています。",
+  "new.thanks.title": "ありがとう",
   "new.title": "最近のバージョンの新機能",
   "ssh.copied": "コピーしました",
   "ssh.copy": "コピー",
@@ -146,8 +146,10 @@
   "support.crypto.text": "アドレスと QR コードは PS5Upload のサイトにあります。同じウォレットです。",
   "support.crypto.title": "暗号資産",
   "support.discord": "質問、ほかのファームウェアでの報告、アイデアを歓迎します。",
+  "support.family": "ご支援は1つのアプリだけでなく、PhantomPtr のすべてのプロジェクトを支えています。だから、どのプロジェクトも同じみなさんに感謝を伝えています。",
   "support.kofi": "カードまたは PayPal、1 回でも毎月でも。",
   "support.lead": "PS5Term は無料です。私にコーヒーを、またはコードを書く AI にトークンを。それが開発を支えます。",
   "support.more": "PhantomPtr のほかの作品：<a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>。ゲーム、アプリ、homebrew を PS5 に送り、どの画面からでもプレイできます。",
+  "support.stars": "{n} の星、おひとりにひとつ",
   "support.title": "ありがとう"
 }

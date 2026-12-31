@@ -465,6 +465,36 @@ struct AppTest
         assert(!app.settings_open_ && !app.about_open_);
         app.controller(0, 0);
 
+        app.key(Key::settings); // The Thank you page is one step to the right in About.
+        app.settings_action(ui::SettingsButton::about);
+        app.controller(0x0020, 0x0020);
+        assert(app.focused(ui::about_thanks_button) && !app.focused(ui::help_back));
+        app.controller(0, 0);
+        app.controller(0x4000, 0x4000);
+        assert(app.about_open_ && app.thanks_open_ && app.focused(ui::help_back));
+        app.controller(0, 0);
+        app.controller(0x0020, 0x0020); // Left and right go through the names.
+        const int first = app.thanks_name_;
+        assert(first >= 0);
+        app.controller(0, 0);
+        app.controller(0x0020, 0x0020);
+        assert(app.thanks_name_ != first);
+        app.key(Key::left, 0);
+        assert(app.thanks_name_ == first);
+        app.controller(0, 0);
+        app.controller(0x2000, 0x2000); // Back to About, and from there to Settings.
+        assert(app.about_open_ && !app.thanks_open_);
+        app.controller(0, 0);
+        app.controller(0x2000, 0x2000);
+        assert(app.settings_open_ && !app.about_open_);
+        app.controller(0, 0);
+        app.settings_action(ui::SettingsButton::about);
+        app.key(Key::right, 0);
+        app.key(Key::enter, 0);
+        assert(app.thanks_open_);
+        app.key(Key::settings); // Closes everything.
+        assert(!app.settings_open_ && !app.thanks_open_);
+
         app.key(Key::settings); // Keyboard: F1 opens, Esc returns, Esc again closes.
         app.key(Key::function, 1);
         assert(app.about_open_);
@@ -490,6 +520,15 @@ struct AppTest
         assert(app.about_open_);
         app.pointer_.x = ui::help_back.x + 10;
         app.pointer_.y = ui::help_back.y + 10;
+        app.left_press(3);
+        assert(app.settings_open_ && !app.about_open_);
+        app.settings_action(ui::SettingsButton::about); // Thank you with the mouse, and back.
+        app.pointer_.x = ui::about_thanks_button.x + 10;
+        app.left_press(3);
+        assert(app.thanks_open_);
+        app.pointer_.x = ui::help_back.x + 10;
+        app.left_press(3);
+        assert(app.about_open_ && !app.thanks_open_);
         app.left_press(3);
         assert(app.settings_open_ && !app.about_open_);
         app.pointer_.x = ui::help_about.x + 10;

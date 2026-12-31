@@ -122,8 +122,6 @@
   "nav.theme_label": "Açık ya da koyu temaya geç",
   "nav.theme_title": "Açık ya da koyu",
   "new.all": "Tüm değişiklikler",
-  "new.guide.text": "Ne yapmak istediğinizi sorar ve yol gösterir: dosyalar, Linux, bilgisayarınız veya kontroller.",
-  "new.guide.title": "Başlangıç için bir kılavuz",
   "new.kicker": "Yenilikler",
   "new.programs.text": "<b>run</b>, <b>lx</b> ve <b>games</b> 14.23, 14.40 ve 14.42’de başlayabilir. Bir kullanıcı 14.42’de doğruladı.",
   "new.programs.title": "Daha yeni firmware’de PS5 programları",
@@ -131,6 +129,8 @@
   "new.room.title": "SSH artık takılmıyor",
   "new.ssh.text": "SSH kendiliğinden yeniden açılır. <b>poweroff</b> ise sizi yerleşik Linux'tan PS5 kabuğuna döndürür.",
   "new.ssh.title": "Dinlenme modundan sonra SSH",
+  "new.thanks.text": "Bir bağış yalnızca tek bir uygulamayı değil, PhantomPtr'nin tüm projelerini destekler. Bu yüzden hepsi aynı insanlara teşekkür eder.",
+  "new.thanks.title": "Teşekkürler",
   "new.title": "Son sürümlerdeki yenilikler",
   "ssh.copied": "Kopyalandı",
   "ssh.copy": "Kopyala",
@@ -146,8 +146,10 @@
   "support.crypto.text": "Adresler ve QR kodları PS5Upload'un sitesinde; cüzdan aynı.",
   "support.crypto.title": "Kripto",
   "support.discord": "Sorular, başka yazılım sürümlerinden raporlar ve fikirler memnuniyetle karşılanır.",
+  "support.family": "Bir bağış yalnızca tek bir uygulamayı değil, PhantomPtr'nin tüm projelerini destekler. Bu yüzden hepsi aynı insanlara teşekkür eder.",
   "support.kofi": "Kart ya da PayPal, bir kez ya da her ay.",
   "support.lead": "PS5Term ücretsiz. Bana bir kahve ya da kodu yazan yapay zekâya token, onu ayakta tutar.",
   "support.more": "PhantomPtr'den ayrıca: oyunları, uygulamaları ve homebrew'ları PS5'inize göndermek ve onu her ekrandan oynamak için <a href=\"https://ps5upload.phantomptr.com/\">PS5Upload</a>.",
+  "support.stars": "{n} yıldız, her biriniz için bir tane",
   "support.title": "Teşekkürler"
 }
